@@ -64,7 +64,7 @@ class DeviceLocation(private val context: Context, private val places: OfflinePl
     fun toPlace(location: Location): Place {
         val zones = places.timezones(location.latitude, location.longitude)
         val resolved = resolveDeviceZone(zones, java.time.ZoneId.systemDefault().id)
-        return Place(id = AppRepository.DEVICE_ID, name = "Device location", latitude = location.latitude,
+        return Place(id = AppRepository.DEVICE_ID, name = places.devicePlaceName(location.latitude, location.longitude), latitude = location.latitude,
             longitude = location.longitude, zoneId = resolved ?: java.time.ZoneId.systemDefault().id, zoneCandidates = zones, zoneConfirmed = resolved != null, obtainedAt = location.time,
             accuracyMeters = location.accuracy).also { it.validate() }
     }

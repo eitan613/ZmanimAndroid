@@ -30,7 +30,7 @@ import kotlinx.serialization.encodeToString
                 }
             }
         }
-        Button(onClick = { editing = Profile() }) { Text(tr("Create profile", "יצירת פרופיל")) }
+        Button(onClick = { editing = Profile(selected = starterZmanim(s.data.settings.inIsrael ?: s.data.place()?.holidayInIsrael)) }) { Text(tr("Create profile", "יצירת פרופיל")) }
         Notice(tr("Switching profiles switches profile reminders. Event calculations keep their own profile reference.", "החלפת פרופיל משנה את תזכורות הפרופיל. חישובי אירועים נשארים משויכים לפרופיל שהוגדר בהם."))
     }
     editing?.let { ProfileEditor(it, s, model) { editing = null } }
@@ -39,7 +39,7 @@ import kotlinx.serialization.encodeToString
         tr("Delete profile", "מחיקת הפרופיל"), { deletion = null }) { deletion = null; model.act { model.repository.deleteProfile(p.id) } } }
 }
 
-@Composable fun MethodPicker(profile: Profile, s: ScreenData, model: AppViewModel, onCustom: () -> Unit, onDismiss: () -> Unit) {
+@Composable fun MethodPicker(profile: Profile, s: ScreenData, model: AppViewModel, onCustom: () -> Unit, onConfigure: () -> Unit, onDismiss: () -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     var group by rememberSaveable { mutableStateOf("dawn") }
     var pending by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -75,8 +75,13 @@ import kotlinx.serialization.encodeToString
         })
         Field(tr("Search calculations", "חיפוש חישובים"), search, { search = it })
         Choice(tr("Group", "קבוצה"), group, zmanGroups.map { it.id }, { id -> zmanGroups.first { it.id == id }.let { if (hebrew) it.hebrew else it.english } }, { group = it })
+        if (group == "dawn") Notice(tr("Consult a rav before relying on these times for a leniency. Otherwise, generally use the stricter of the two. Many use 16.1° instead.", "יש להתייעץ עם רב לפני שמסתמכים על זמנים אלו להקל. ככלל יש להחמיר מבין השניים. רבים משתמשים במקום זאת ב־16.1°."))
+        if (group == "nightfall") Notice(tr("Consult a rav. Many use other times, and these defaults may be too early or too late for your practice.", "יש להתייעץ עם רב. רבים נוהגים בזמנים אחרים, וזמני ברירת המחדל עשויים להיות מוקדמים או מאוחרים לפי מנהגכם."))
+        if (group == "shabbos-end" && profile.options.shabbosEndAmount == null)
+            TextButton(onClick = onConfigure) { Text(tr("Enter my end-of-Shabbos time", "הגדרת זמן צאת השבת שלי")) }
+        if (group == "candles") TextButton(onClick = onConfigure) { Text(tr("Choose candle-lighting minhag", "בחירת מנהג הדלקת נרות")) }
         if (group == "custom") Button(onClick = onCustom) { Text(tr("Create or edit custom zmanim", "יצירה ועריכה של זמנים אישיים")) }
-        val ids = MethodCatalog.methods.filter { (search.isNotBlank() || it.group == group) &&
+        val ids = MethodCatalog.methods.filter { (it.id != "shabbos-end" || profile.options.shabbosEndAmount != null) && (search.isNotBlank() || it.group == group) &&
             (methodLabel(it.id, profile, hebrew).contains(search, true) || it.label.contains(search, true)) }.map { it.id } +
             profile.custom.filter { (search.isNotBlank() || group == "custom") && (it.name.contains(search, true) || it.hebrewName.contains(search, true)) }.map { it.id }
         ids.forEach { id ->
@@ -137,10 +142,10 @@ import kotlinx.serialization.encodeToString
             selectionBaseline = liveSelected
         }
     }
-    var candle by rememberSaveable { mutableStateOf(initial.options.candleLightingMinutes?.toString().orEmpty()) }
+    var endValue by rememberSaveable { mutableStateOf(initial.options.shabbosEndAmount?.toString().orEmpty()) }
     var ateret by rememberSaveable { mutableStateOf(initial.options.ateretTorahMinutes?.toString().orEmpty()) }
     EditorDialog(tr("Edit profile", "עריכת פרופיל"), draft != initial, onDismiss, {
-        require(candle.isBlank() || candle.toDoubleOrNull() != null) { "Enter a valid candle-lighting offset." }
+        require(endValue.isBlank() || endValue.toDoubleOrNull() != null) { "Enter a valid end-of-Shabbos offset." }
         require(ateret.isBlank() || ateret.toDoubleOrNull() != null) { "Enter a valid Ateret Torah offset." }
         if (s.data.profiles.none { it.id == initial.id }) model.repository.saveProfile(draft)
         else model.repository.updateProfile(initial.id) { latest -> draft.copy(
@@ -149,19 +154,42 @@ import kotlinx.serialization.encodeToString
             custom = if (draft.custom == initial.custom) latest.custom else draft.custom,
             reminders = if (draft.reminders == initial.reminders) latest.reminders else draft.reminders) }
     }) {
+        FlowRow {
+            listOf(true, false).forEach { israel ->
+                TextButton(onClick = { draft = draft.copy(selected = (draft.selected + starterZmanim(israel)).distinct()) }) {
+                    Text(if (israel) tr("Add Israel defaults", "הוספת ברירות מחדל לישראל") else tr("Add diaspora defaults", "הוספת ברירות מחדל לחו״ל"))
+                }
+            }
+        }
         Field(tr("Profile name", "שם הפרופיל"), draft.name, { draft = draft.copy(name = it) })
         Toggle(tr("Use elevation for other supported zmanim", "שימוש בגובה לזמנים נתמכים אחרים"), draft.options.useElevation, { draft = draft.copy(options = draft.options.copy(useElevation = it)) }, tr("Explicit adjusted sunrise/sunset always use the location height. Sea-level methods always ignore it. This switch controls other supported methods.", "זריחה ושקיעה מותאמות תמיד משתמשות בגובה המקום. שיטות פני הים תמיד מתעלמות ממנו. המתג קובע עבור שיטות נתמכות אחרות."))
         Toggle(tr("Use solar noon for chatzos", "חצות לפי מעבר השמש"), draft.options.astronomicalChatzos, { draft = draft.copy(options = draft.options.copy(astronomicalChatzos = it)) }, tr("On: the sun crossing the local meridian. Off: the midpoint between sunrise and sunset.", "פעיל: מעבר השמש במרידיאן המקומי. כבוי: אמצע הזמן שבין הזריחה לשקיעה."))
         Toggle(tr("Calculate morning and afternoon hours separately", "חישוב נפרד של שעות הבוקר ואחר הצהריים"), draft.options.astronomicalHalfDays,
             { draft = draft.copy(options = draft.options.copy(astronomicalHalfDays = it)) }, tr("For supported methods, divide each interval to/from chatzos into six hours instead of dividing the full day into twelve.", "בשיטות נתמכות, מחלק כל מרווח עד חצות או מחצות לשש שעות, במקום לחלק את כל היום לשתים עשרה."))
-        Field(tr("Candle lighting: minutes before sunset", "הדלקת נרות: דקות לפני השקיעה"), candle, {
-            candle = it; draft = draft.copy(options = draft.options.copy(candleLightingMinutes = it.toDoubleOrNull()))
-        }, numeric = true, hint = tr("Required only for candle-lighting calculations; no offset is assumed.", "נדרש רק לחישוב הדלקת נרות; לא נקבע מרווח מראש."))
-        Choice(tr("Holiday candle lighting: nightfall method", "הדלקת נרות בחג: שיטת צאת הכוכבים"), draft.options.candleLightingNightfallId,
+        Choice(tr("Candle lighting before sunset", "הדלקת נרות לפני השקיעה"), draft.options.candleLightingMinutes,
+            listOf(null, 18.0, 20.0, 30.0, 40.0),
+            { it?.let { minutes -> tr("${minutes.toInt()} minutes", "${minutes.toInt()} דקות") } ?: tr("Choose minhag", "בחירת מנהג") },
+            { draft = draft.copy(options = draft.options.copy(candleLightingMinutes = it)) })
+        Choice(tr("End of Shabbos", "מוצאי שבת"), draft.options.shabbosEndKind, FormulaKind.entries, { enumName(it) }, { kind ->
+            if (kind != draft.options.shabbosEndKind) {
+                endValue = ""
+                draft = draft.copy(options = draft.options.copy(shabbosEndKind = kind, shabbosEndAmount = null), selected = draft.selected - "shabbos-end")
+            }
+        })
+        Field(when (draft.options.shabbosEndKind) {
+            FormulaKind.FIXED_MINUTES -> tr("Minutes after sea-level sunset", "דקות אחרי שקיעה בגובה פני הים")
+            FormulaKind.SOLAR_ANGLE -> tr("Degrees below the evening horizon", "מעלות מתחת לאופק בערב")
+            FormulaKind.TEMPORAL_HOURS -> tr("Gra shaos zmanios after sea-level sunset", "שעות זמניות לגר״א אחרי שקיעה בגובה פני הים")
+        }, endValue, {
+            endValue = it
+            draft = draft.copy(options = draft.options.copy(shabbosEndAmount = it.toDoubleOrNull()),
+                selected = if (it.isBlank()) draft.selected - "shabbos-end" else (draft.selected + "shabbos-end").distinct())
+        }, numeric = true)
+        Choice(tr("Lighting candles for a second night of Yom Tov", "הדלקת נרות ללילה השני של יום טוב"), draft.options.candleLightingNightfallId,
             listOf<String?>(null) + MethodCatalog.methods.filter { it.group == "nightfall" }.map { it.id } + draft.custom.map { it.id },
-            { id -> id?.let { methodLabel(it, draft, LocalLabelHebrew.current) } ?: tr("Choose when needed", "בחירה בעת הצורך") },
+            { id -> id?.let { methodLabel(it, draft, LocalLabelHebrew.current) } ?: tr("Select a nightfall calculation", "בחירת שיטת צאת הכוכבים") },
             { id -> draft = draft.copy(options = draft.options.copy(candleLightingNightfallId = id)) })
-        Text(tr("Used for applicable holiday transitions after an already sacred day. Friday evenings still use your before-sunset offset.", "משמש במעברי חג המתאימים לאחר יום מקודש. בערבי שבת עדיין משמש המרווח שלפני השקיעה."))
+        Text(tr("When one Yom Tov leads directly into another, this sets the evening candle-lighting time. Until you choose a method, the app cannot calculate that time. Friday uses your before-sunset minhag. Saturday night uses your End of Shabbos rule.", "כאשר יום טוב אחד נמשך ליום טוב נוסף, שיטה זו קובעת את שעת ההדלקה בערב. כדי לחשב אותה יש לבחור שיטה. ביום שישי ההדלקה לפי מנהגכם לפני השקיעה, ובמוצאי שבת לפי זמן צאת השבת שהגדרתם."))
         if (draft.usesAteretTorah(s.data)) {
         Text(tr("The Ateret Torah day ends this many fixed minutes after sunset. Its temporal hour, Shema, tefillah, Mincha and plag depend on this boundary. This is separate from candle lighting.", "יום עטרת תורה מסתיים במספר דקות קבועות זה אחרי השקיעה. השעה הזמנית, שמע, תפילה, מנחה ופלג תלויים בגבול זה. זו הגדרה נפרדת מהדלקת נרות."))
         Field(tr("Ateret Torah: minutes after sunset", "עטרת תורה: דקות אחרי השקיעה"), ateret, {
@@ -202,7 +230,7 @@ import kotlinx.serialization.encodeToString
             Button(onClick = { formula = CustomZman(name = "", kind = FormulaKind.FIXED_MINUTES) }) { Text(tr("Create custom zman", "יצירת זמן אישי")) }
         }
     }
-    if (choosing) MethodPicker(s.data.profile(initial.id) ?: draft, s, model, onCustom = { choosing = false; customDialog = true }) { choosing = false }
+    if (choosing) MethodPicker(s.data.profile(initial.id) ?: draft, s, model, onCustom = { choosing = false; customDialog = true }, onConfigure = { choosing = false }) { choosing = false }
     if (customDialog) CustomZmanDialog(s.data.profile(initial.id) ?: draft, s, model) { customDialog = false }
     formula?.let { z -> FormulaEditor(z, draft, s, { updated ->
         val candidate = draft.copy(custom = draft.custom.filterNot { it.id == updated.id } + updated)
@@ -243,6 +271,17 @@ import kotlinx.serialization.encodeToString
     }) {
         Field(tr("Name", "שם"), draft.name, { draft = draft.copy(name = it) })
         Field(tr("Hebrew name (optional)", "שם בעברית (רשות)"), draft.hebrewName, { draft = draft.copy(hebrewName = it) })
+        Text(tr("Show this zman when all selected conditions apply", "הצגת הזמן כאשר כל התנאים שנבחרו מתקיימים"))
+        Toggle(tr("There is candle lighting this evening", "מדליקים נרות בערב זה"), draft.requiresCandleLighting,
+            { draft = draft.copy(requiresCandleLighting = it) })
+        Toggle(tr("The daytime is neither Shabbos nor Yom Tov", "היום עצמו אינו שבת או יום טוב"), draft.excludeShabbosAndYomTov,
+            { draft = draft.copy(excludeShabbosAndYomTov = it) })
+        Text(tr("Days of the week", "ימים בשבוע"))
+        java.time.DayOfWeek.values().forEach { day ->
+            Toggle(weekdayLabel(day, LocalHebrew.current, LocalProductLocale.current), day.value in draft.weekdays, { enabled ->
+                draft = draft.copy(weekdays = if (enabled) draft.weekdays + day.value else draft.weekdays - day.value)
+            })
+        }
         Choice(tr("Formula type", "סוג נוסחה"), draft.kind, FormulaKind.entries, { enumName(it) }, { draft = draft.copy(kind = it) })
         Field(when (draft.kind) { FormulaKind.FIXED_MINUTES -> tr("Minutes (+ after, − before)", "דקות (+ אחרי, − לפני)"); FormulaKind.SOLAR_ANGLE -> tr("Degrees below horizon", "מעלות מתחת לאופק"); FormulaKind.TEMPORAL_HOURS -> tr("Temporal hours (+ after, − before)", "שעות זמניות (+ אחרי, − לפני)") }, amount, { amount = it; it.toDoubleOrNull()?.let { n -> draft = draft.copy(amount = n) } }, numeric = true)
         if (draft.kind == FormulaKind.SOLAR_ANGLE) Choice(tr("Morning or evening", "בוקר או ערב"), draft.side, SolarSide.entries, { enumName(it) }, { draft = draft.copy(side = it) })

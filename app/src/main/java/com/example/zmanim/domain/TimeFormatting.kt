@@ -6,11 +6,20 @@ import java.util.Locale
 import kotlin.math.*
 
 object TimeFormatting {
+    private fun clockFormatter(use24Hour: Boolean, seconds: Boolean, locale: Locale): DateTimeFormatter {
+        val pattern = if (use24Hour) {
+            if (seconds) "HH:mm:ss" else "HH:mm"
+        } else if (seconds) "h:mm:ss a" else "h:mm a"
+        return DateTimeFormatter.ofPattern(pattern, locale)
+    }
+
+    fun updatedTime(instant: Instant, zone: ZoneId, settings: AppSettings, system24Hour: Boolean, locale: Locale): String =
+        clockFormatter(settings.use24Hour ?: system24Hour, false, locale).withZone(zone).format(instant)
+
     fun format(instant: Instant, place: Place, settings: AppSettings, system24Hour: Boolean, locale: Locale): String =
         format(instant, place.zone(), settings, system24Hour, locale)
     fun format(instant: Instant, zone: ZoneId, settings: AppSettings, system24Hour: Boolean, locale: Locale): String {
         val is24 = settings.use24Hour ?: system24Hour
-        val pattern = if (is24) (if (settings.showSeconds) "HH:mm:ss" else "HH:mm") else (if (settings.showSeconds) "h:mm:ss a" else "h:mm a")
         val exact = instant.toEpochMilli()
         val rounded = if (settings.showSeconds) exact else when (settings.rounding) {
             Rounding.DOWN -> floor(exact / 60000.0).toLong() * 60000
@@ -18,7 +27,7 @@ object TimeFormatting {
             Rounding.NEAREST -> floor(exact / 60000.0 + 0.5).toLong() * 60000
         }
         val sign = if (settings.showSeconds || rounded == exact) "" else if (rounded > exact) " +" else " −"
-        return DateTimeFormatter.ofPattern(pattern, locale).withZone(zone).format(Instant.ofEpochMilli(rounded)) + sign
+        return clockFormatter(is24, settings.showSeconds, locale).withZone(zone).format(Instant.ofEpochMilli(rounded)) + sign
     }
     fun occurrence(o: Occurrence, settings: AppSettings, system24Hour: Boolean, locale: Locale): String {
         o.unavailableReason?.let { return it }

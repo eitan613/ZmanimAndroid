@@ -24,7 +24,7 @@ sealed interface RepositoryState {
     data class Failed(val message: String) : RepositoryState
 }
 
-class AppRepository(private val context: Context) {
+class AppRepository(private val context: Context, private val offlinePlaces: OfflinePlaces) {
     private val db = Room.databaseBuilder(context, AppDatabase::class.java, "zmanim.db").addMigrations(MIGRATION_1_2).build()
     private val store = context.appSettingsStore
     private val key = stringPreferencesKey("settings_v1")
@@ -61,7 +61,14 @@ class AppRepository(private val context: Context) {
             }
             // Explicit legacy schedules are already established; never infer over them.
             if (!settings.scheduleInitialized && settings.inIsrael != null) settings = settings.copy(scheduleInitialized = true)
-            val places = dao.places().map { appJson.decodeFromString<Place>(it.payload) }
+            val places = dao.places().map { row ->
+                val place = appJson.decodeFromString<Place>(row.payload)
+                if (place.id in setOf(DEVICE_ID, SNAPSHOT_ID) && place.name in setOf("Current location", "Device location")) {
+                    place.copy(name = offlinePlaces.devicePlaceName(place.latitude, place.longitude)).also { named ->
+                        dao.putPlaceRow(PlaceRow(named.id, named.name, appJson.encodeToString(named)))
+                    }
+                } else place
+            }
             var loaded = AppData(settings, profiles, places.filter { it.id != DEVICE_ID },
                 dao.events().map { appJson.decodeFromString<Event>(it.payload) },
                 dao.widgets().map { appJson.decodeFromString<WidgetConfig>(it.payload) },
@@ -105,6 +112,13 @@ class AppRepository(private val context: Context) {
         onChanged?.invoke()
     }
     suspend fun settings(change: (AppSettings) -> AppSettings) = update { it.copy(settings = change(it.settings)) }
+    suspend fun completeSetup(israel: Boolean) = update { data ->
+        val settings = data.settings.copy(onboardingComplete = true, scheduleInitialized = true, inIsrael = israel)
+        val profile = data.profile() ?: data.profiles.firstOrNull() ?: Profile(selected = starterZmanim(israel))
+        data.copy(settings = settings.copy(activeProfileId = profile.id),
+            profiles = if (data.profiles.isEmpty()) listOf(profile) else data.profiles)
+    }
+
     suspend fun saveProfile(profile: Profile) {
         CalculationEngine().validateProfile(profile)
         update { d ->

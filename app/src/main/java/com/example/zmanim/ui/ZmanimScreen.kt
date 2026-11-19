@@ -35,6 +35,7 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
 @Composable fun ZmanimScreen(s: ScreenData, model: AppViewModel, onProfiles: () -> Unit, onMethods: () -> Unit,
     onLocations: () -> Unit, onCustom: () -> Unit, onGoTo: () -> Unit, onSettings: () -> Unit,
     onHelp: () -> Unit = {}, onReminders: () -> Unit = {}, onProfileSettings: () -> Unit = {}) {
+    val now by model.now.collectAsState()
     val place = s.data.place(); val profile = s.data.profile(); val settings = s.data.settings
     val context = LocalContext.current; val locale = LocalProductLocale.current
     val state = rememberLazyListState()
@@ -45,7 +46,7 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
     var positionedDate by rememberSaveable { mutableStateOf<String?>(null) }
     val zone = place?.zone() ?: ZoneId.systemDefault()
     val rows = remember(s.timeline, zone) { timelineRows(s.timeline, zone) }
-    val next = rows.firstOrNull { (it.zman?.value as? CalculationValue.Time)?.instant?.let { time -> time >= s.now } == true }
+    val next = rows.firstOrNull { (it.zman?.value as? CalculationValue.Time)?.instant?.let { time -> time >= now } == true }
     LaunchedEffect(jump, s.date, rows) {
         if ((jump != handledJump || positionedDate != s.date.toString()) && rows.any { it.key == "day:${s.date}" }) {
             val today = s.date == LocalDate.now(zone)
@@ -80,7 +81,7 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
         if (place == null) Notice(tr("Choose a location to calculate zmanim.", "יש לבחור מקום לחישוב זמנים."), action = {
             TextButton(onClick = onLocations) { Text(tr("Choose location", "בחירת מקום")) }
         })
-        if (place?.isStale(s.now) == true) Notice(tr("Your device location is over 24 hours old. Refresh it in Location.", "מיקום המכשיר ישן מ־24 שעות. יש לרענן אותו במקומות."))
+        if (place?.isStale(now) == true) Notice(tr("Your device location is over 24 hours old. Refresh it in Location.", "מיקום המכשיר ישן מ־24 שעות. יש לרענן אותו במקומות."))
         if (profile == null || profile.selected.isEmpty()) Notice(tr("Choose which zmanim you want to show. No calculation methods are selected for you.", "יש לבחור אילו זמנים להציג. לא נבחרו שיטות חישוב מראש."), action = {
             TextButton(onClick = onMethods) { Text(tr("Choose zmanim", "בחירת זמנים")) }
         })
@@ -106,9 +107,9 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
                                 Text(methodLabel(z.id, profile, settings.labels == LabelLanguage.HEBREW), Modifier.fillMaxWidth(),
                                     textAlign = if (settings.labels == LabelLanguage.HEBREW) TextAlign.Right else TextAlign.Start,
                                     style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-                                    color = if (time != null && time < s.now) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                                if (settings.showCountdown && time != null && time >= s.now) Text(TimeFormatting.countdown(s.now, time), style = MaterialTheme.typography.labelMedium)
-                                if (time != null && time < s.now) Text(tr("Passed", "עבר"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = if (time != null && time < now) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                                if (settings.showCountdown && time != null && time >= now) Text(TimeFormatting.countdown(now, time), style = MaterialTheme.typography.labelMedium)
+                                if (time != null && time < now) Text(tr("Passed", "עבר"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (z.value is CalculationValue.Unavailable) Text(localizeMessage(z.value.reason, LocalHebrew.current), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                             }
                             if (MethodCatalog.byId[z.id]?.isDuration != true) IconButton(onClick = { reminderMethod = z.id }) { Icon(Icons.Default.Notifications, tr("Reminders", "תזכורות")) }

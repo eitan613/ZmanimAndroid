@@ -2,6 +2,11 @@
 package com.example.zmanim.ui
 
 import android.text.format.DateFormat
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -36,6 +41,23 @@ import kotlin.math.*
     var search by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     val locale = LocalProductLocale.current
+    fun closeSearch() { searching = false; search = "" }
+    androidx.activity.compose.BackHandler(enabled = searching) { closeSearch() }
+    var years by rememberSaveable { mutableIntStateOf(1) }
+    val providerRows by produceState(emptyList<Occurrence>(), searching, years, s.date, s.data) {
+        value = emptyList()
+        if (searching && settings.showDeviceEvents) {
+            val zone = s.data.place()?.zone() ?: ZoneId.systemDefault()
+            val excluded = s.data.exports.filter { it.state == "MANAGED" }.map { it.providerId }.toSet()
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    model.app.calendars.instances(s.date.minusYears(years.toLong()).atStartOfDay(zone).toInstant(),
+                        s.date.plusYears(years.toLong()).plusDays(1).atStartOfDay(zone).toInstant(), settings.visibleCalendarIds)
+                        .filter { it.providerId !in excluded }
+                } catch (_: SecurityException) { emptyList() }
+            }
+        }
+    }
     val listState = key(settings.calendarView, settings.primaryCalendar) { rememberLazyListState() }
     BoxWithConstraints(Modifier.fillMaxSize().widthIn(max = 840.dp)) {
         val cellHeight = ((maxHeight - 130.dp) / s.month.days.chunked(7).size).coerceIn((104 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp, (180 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp)
@@ -49,6 +71,7 @@ import kotlin.math.*
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (settings.calendarView == CalendarView.MONTH || searching) 12.dp else 0.dp)) {
                 s.error?.let { error -> item { Notice(error, true) } }
                 if (searching) item {
+                    TextButton(onClick = ::closeSearch) { Text(tr("Back to calendar", "חזרה ללוח השנה")) }
                     Field(tr("Search event titles and descriptions", "חיפוש כותרות ותיאורים"), search, { search = it })
                     if (search.isNotEmpty()) TextButton(onClick = { search = "" }) { Text(tr("Clear search", "ניקוי החיפוש")) }
                 }
@@ -69,11 +92,21 @@ import kotlin.math.*
                     Text(if (searching) tr("Search results", "תוצאות החיפוש") else s.date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { onNewEvent(EventStart(s.date)) }) { Text(tr("+ Event", "+ אירוע")) }
                 } }
-                val events = if (searching) s.data.events.filter { it.title.contains(search, true) || it.description.contains(search, true) }
-                    .map { OccurrenceEngine().occurrence(it, LocalDate.parse(it.anchorDate), s.data) }
+                val events = if (searching && search.isBlank()) emptyList() else if (searching) s.data.events.filter { it.title.contains(search, true) || it.description.contains(search, true) }
+                    .map { OccurrenceEngine().occurrence(it, LocalDate.parse(it.anchorDate), s.data) } + providerRows.filter { it.title.contains(search, true) || it.description.contains(search, true) }
                 else s.occurrences.filter { it.overlapsDay(s.date, s.data.place()?.zone() ?: ZoneId.systemDefault()) }
-                if (events.isEmpty()) item { Text(if (searching) tr("No matching events.", "אין אירועים תואמים.") else tr("No events for this day.", "אין אירועים ביום זה."), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (events.isEmpty() && (!searching || search.isNotBlank())) item { Text(if (searching) tr("No matching events.", "אין אירועים תואמים.") else tr("No events for this day.", "אין אירועים ביום זה."), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 items(events, key = { it.key }) { o -> OccurrenceCard(o, settings, { onEvent(o) }) }
+                if (searching && search.isNotBlank() && (!settings.showDeviceEvents || settings.visibleCalendarIds.isEmpty() || !model.app.calendars.canRead())) item {
+                    Text(tr("Searching events saved in Zmanim across all dates. To include device events, enable a calendar in Settings.",
+                        "החיפוש כולל אירועים שנשמרו בזמנים בכל התאריכים. כדי לכלול אירועים מהמכשיר יש להפעיל לוח שנה בהגדרות."), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onSettings) { Text(tr("Calendar settings", "הגדרות לוח שנה")) }
+                } else if (searching && search.isNotBlank()) item {
+                    val start = s.date.minusYears(years.toLong())
+                    val end = s.date.plusYears(years.toLong())
+                    Text(tr("Calendar events searched from $start to $end", "אירועי לוח השנה נבדקו מ־$start עד $end"), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { years++ }) { Text(tr("Search earlier and later dates", "חיפוש בתאריכים מוקדמים ומאוחרים יותר")) }
+                }
                 if (!searching) item { OutlinedButton(onClick = onZmanim, modifier = Modifier.fillMaxWidth()) { Text(tr("Zmanim for this day", "זמני היום הנבחר")) } }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -84,113 +117,165 @@ import kotlin.math.*
 @Composable private fun MonthGrid(s: ScreenData, model: AppViewModel, onNewEvent: (LocalDate) -> Unit, onZmanim: () -> Unit, onEvent: (Occurrence) -> Unit, locale: Locale, cellHeight: Dp) {
     val settings = s.data.settings
     val engine = remember { CalendarEngine() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var x by remember { mutableFloatStateOf(0f) }
-        var y by remember { mutableFloatStateOf(0f) }
-        val currentShift by rememberUpdatedState<(Int, Boolean) -> Unit> { amount, years -> model.shift(amount, years) }
-        val swap = settings.swapScrollAxes
-        CompositionLocalProvider(LocalLayoutDirection provides if (settings.calendarRtl()) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-            Column(Modifier.semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction("Previous period") { model.shift(-1); true },
-                    CustomAccessibilityAction("Next period") { model.shift(1); true },
-                    CustomAccessibilityAction("Previous year") { model.shift(-1, true); true },
-                    CustomAccessibilityAction("Next year") { model.shift(1, true); true })
-            }.pointerInput(swap, settings.calendarRtl()) {
-                detectDragGestures(onDragStart = { x = 0f; y = 0f }, onDragEnd = {
-                    if (max(abs(x), abs(y)) > 80f) {
-                        val horizontal = abs(x) > abs(y)
-                        val forward = if (horizontal) (x < 0) != settings.calendarRtl() else y < 0
-                        currentShift(if (forward) 1 else -1, if (horizontal) swap else !swap)
-                    }
-                }) { change, drag -> change.consume(); x += drag.x; y += drag.y }
-            }) {
-                val first = if (settings.mondayFirst) 1 else 7
-                Row(Modifier.fillMaxWidth()) {
-                    (0..6).forEach { offset -> Text(weekdayLabel(DayOfWeek.of((first - 1 + offset) % 7 + 1), settings.labels == LabelLanguage.HEBREW, locale),
-                        modifier = Modifier.weight(1f).padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
+    val scope = rememberCoroutineScope()
+    var horizontal by remember(s.date) { mutableStateOf(true) }
+    var offset by remember(s.date) { mutableFloatStateOf(0f) }
+    var settling by remember(s.date) { mutableStateOf(false) }
+    val direction = offset.compareTo(0f)
+    val years = if (horizontal) settings.swapScrollAxes else !settings.swapScrollAxes
+    val forward = (direction < 0) != (horizontal && settings.calendarRtl())
+    val target = remember(s.date, direction, years, forward, settings.primaryCalendar) {
+        if (direction == 0) null else engine.shift(s.date, settings.primaryCalendar, if (forward) 1 else -1, years)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds().semantics {
+        customActions = listOf(
+            CustomAccessibilityAction("Previous period") { model.shift(-1); true },
+            CustomAccessibilityAction("Next period") { model.shift(1); true },
+            CustomAccessibilityAction("Previous year") { model.shift(-1, true); true },
+            CustomAccessibilityAction("Next year") { model.shift(1, true); true })
+    }.pointerInput(s.date, settings.swapScrollAxes, settings.calendarRtl()) {
+        var locked = false
+        fun finish(commit: Boolean) {
+            if (settling || offset == 0f) return
+            val extent = if (horizontal) size.width else size.height
+            val accept = commit && abs(offset) >= minOf(60.dp.toPx(), extent * 0.18f)
+            val amount = if ((offset < 0) != (horizontal && settings.calendarRtl())) 1 else -1
+            val byYear = if (horizontal) settings.swapScrollAxes else !settings.swapScrollAxes
+            settling = true
+            scope.launch {
+                animate(offset, if (accept) extent * sign(offset) else 0f, animationSpec = tween(160)) { value, _ -> offset = value }
+                if (accept) model.shift(amount, byYear) else settling = false
+            }
+        }
+        detectDragGestures(onDragStart = { locked = false }, onDragCancel = { finish(false) }, onDragEnd = { finish(true) }) { change, drag ->
+            if (!settling) {
+                if (!locked) { horizontal = abs(drag.x) >= abs(drag.y); locked = true }
+                val extent = (if (horizontal) size.width else size.height).toFloat()
+                offset = (offset + if (horizontal) drag.x else drag.y).coerceIn(-extent, extent)
+            }
+            change.consume()
+        }
+    }) {
+        Box(Modifier.graphicsLayer {
+            translationX = if (horizontal) offset else 0f
+            translationY = if (horizontal) 0f else offset
+        }) { MonthPage(s, model, onNewEvent, onZmanim, onEvent, locale, cellHeight) }
+        if (target != null) {
+            val preview = remember(target, settings, locale, s) { s.copy(date = target, month = engine.month(target, settings, locale)) }
+            Box(Modifier.matchParentSize().graphicsLayer {
+                val extent = if (horizontal) size.width else size.height
+                val distance = offset - direction * extent
+                translationX = if (horizontal) distance else 0f
+                translationY = if (horizontal) 0f else distance
+            }.background(MaterialTheme.colorScheme.surface)) {
+                MonthPage(preview, model, onNewEvent, onZmanim, onEvent, locale, cellHeight)
+                val edge = if (!horizontal) {
+                    if (direction < 0) Alignment.TopCenter else Alignment.BottomCenter
+                } else if ((direction < 0) == (LocalLayoutDirection.current == LayoutDirection.Ltr)) Alignment.CenterStart else Alignment.CenterEnd
+                Surface(Modifier.align(edge), color = MaterialTheme.colorScheme.inverseSurface) {
+                    Text(preview.month.primary.label, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.inverseOnSurface)
                 }
-                s.month.days.chunked(7).forEach { week ->
+            }
+        }
+    }
+}
+
+@Composable private fun MonthPage(s: ScreenData, model: AppViewModel, onNewEvent: (LocalDate) -> Unit, onZmanim: () -> Unit, onEvent: (Occurrence) -> Unit, locale: Locale, cellHeight: Dp) {
+    val settings = s.data.settings
+    val engine = remember { CalendarEngine() }
+    val formatter = remember { engine.formatter(true) }
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 128)
+    val zone = s.data.place()?.zone() ?: ZoneId.systemDefault()
+    val civilDate = LocalDate.now(zone)
+    val useTints = settings.colorSpecialDays && !effectiveDark(settings)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalLayoutDirection provides if (settings.calendarRtl()) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val width = with(LocalDensity.current) { (constraints.maxWidth / 7 - 2 * 4.dp.roundToPx()).coerceAtLeast(1) }
+                Column {
+                    val first = if (settings.mondayFirst) 1 else 7
                     Row(Modifier.fillMaxWidth()) {
-                        week.forEach { day ->
-                            val selected = day.date == s.date
-                            val inMonth = day.date >= s.month.primary.start && day.date < s.month.primary.endExclusive
-                            val dayEvents = s.occurrences.filter { it.overlapsDay(day.date, s.data.place()?.zone() ?: ZoneId.systemDefault()) }
-                            val count = dayEvents.size
-                            val alpha = if (inMonth) 1f else 0.48f
-                            val countLabel = tr("$count events", "$count אירועים")
-                            val base = MaterialTheme.colorScheme.surface
-                            val category = day.category ?: if (day.candleLighting) "candles" else null
-                            val tint = category?.let { Color(settings.specialDayColor(it).toInt()) }
-                            val bg = if (settings.colorSpecialDays && tint != null && !effectiveDark(settings)) tint else base
-                            val onCell = (if (bg.luminance() < 0.3f) Color.White else Color(0xFF172C3D)).copy(alpha = alpha)
-                            val today = day.date == LocalDate.now(s.data.place()?.zone() ?: ZoneId.systemDefault())
-                            Column(Modifier.weight(1f).height(cellHeight).background(bg)
-                                .border(if (selected || today) 2.dp else 0.5.dp,
-                                    if (selected || today) { if (bg.luminance() < 0.3f) Color.White else MaterialTheme.colorScheme.primary } else MaterialTheme.colorScheme.outlineVariant)
-                                .combinedClickable(onClick = { model.select(day.date) }, onDoubleClick = {
-                                    model.select(day.date)
-                                    when (settings.doubleTap) {
-                                        DoubleTapAction.ZMANIM -> onZmanim(); DoubleTapAction.NEW_EVENT -> onNewEvent(day.date)
-                                        DoubleTapAction.DAY -> model.settings { it.copy(calendarView = CalendarView.DAY) }
-                                    }
-                                }).semantics { contentDescription = "${day.date}, ${day.hebrewDate}, ${day.holiday}, $countLabel"; this.selected = selected }
-                                .padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                val primary = if (settings.primaryCalendar == CalendarSystem.HEBREW) {
-                                    engine.formatter(true).formatHebrewNumber(day.hebrewDay).replace("׳", "").replace("״", "")
-                                } else day.date.dayOfMonth.toString()
-                                CalendarCellDates(day.date.toString(), if (today) "$primary •" else primary,
-                                    if (settings.primaryCalendar == CalendarSystem.HEBREW) day.date.dayOfMonth.toString()
-                                    else engine.formatter(true).formatHebrewNumber(day.hebrewDay).replace("׳", "").replace("״", ""),
-                                    onCell.copy(alpha = alpha), selected)
-                                Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally) {
-                                    listOf(day.holiday, day.parsha, day.specialParsha, day.omer).filter { it.isNotEmpty() }.flatMap { it.split(" · ") }.forEach { label ->
-                                        CalendarCellLabel(label, onCell.copy(alpha = alpha * 0.9f))
-                                    }
-                                    if (count > 0) {
-                                        if (settings.showEventBasics) {
-                                            val event = dayEvents.first()
-                                            val clock = event.start?.let { TimeFormatting.format(it, ZoneId.of(event.zoneId), settings.copy(showSeconds = false), DateFormat.is24HourFormat(LocalContext.current), locale) }
-                                            val openEvent = { model.select(day.date); onEvent(event) }
-                                            Text((if (event.allDay) "" else clock?.let { "\u2066$it\u2069 " }.orEmpty()) + event.title,
-                                                modifier = Modifier.fillMaxWidth().combinedClickable(onClick = openEvent, onDoubleClick = openEvent),
-                                                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = onCell)
-                                            if (count > 1) Text(tr("+${count - 1} more", "+${count - 1} נוספים"), maxLines = 1, style = MaterialTheme.typography.labelSmall, color = onCell)
-                                        } else Text("• $count", style = MaterialTheme.typography.labelSmall, color = onCell)
+                        (0..6).forEach { offset -> Text(weekdayLabel(DayOfWeek.of((first - 1 + offset) % 7 + 1), settings.labels == LabelLanguage.HEBREW, locale),
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
+                    }
+                    s.month.days.chunked(7).forEach { week ->
+                        Row(Modifier.fillMaxWidth()) {
+                            week.forEach { day ->
+                                val selected = day.date == s.date
+                                val inMonth = day.date >= s.month.primary.start && day.date < s.month.primary.endExclusive
+                                val dayEvents = s.occurrences.filter { it.overlapsDay(day.date, zone) }
+                                val count = dayEvents.size
+                                val alpha = if (inMonth) 1f else 0.48f
+                                val countLabel = tr("$count events", "$count אירועים")
+                                val base = MaterialTheme.colorScheme.surface
+                                val category = day.category ?: if (day.candleLighting) "candles" else null
+                                val tint = category?.let { Color(settings.specialDayColor(it).toInt()) }
+                                val bg = if (useTints && tint != null) tint else base
+                                val onCell = (if (bg.luminance() < 0.3f) Color.White else Color(0xFF172C3D)).copy(alpha = alpha)
+                                val today = day.date == civilDate
+                                Column(Modifier.weight(1f).height(cellHeight).background(bg)
+                                    .border(if (selected || today) 2.dp else 0.5.dp,
+                                        if (selected || today) { if (bg.luminance() < 0.3f) Color.White else MaterialTheme.colorScheme.primary } else MaterialTheme.colorScheme.outlineVariant)
+                                    .combinedClickable(onClick = { model.select(day.date) }, onDoubleClick = {
+                                        model.select(day.date)
+                                        when (settings.doubleTap) {
+                                            DoubleTapAction.ZMANIM -> onZmanim(); DoubleTapAction.NEW_EVENT -> onNewEvent(day.date)
+                                            DoubleTapAction.DAY -> model.settings { it.copy(calendarView = CalendarView.DAY) }
+                                        }
+                                    }).semantics { contentDescription = "${day.date}, ${day.hebrewDate}, ${day.holiday}, $countLabel"; this.selected = selected }
+                                    .padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val primary = if (settings.primaryCalendar == CalendarSystem.HEBREW) {
+                                        formatter.formatHebrewNumber(day.hebrewDay).replace("׳", "").replace("״", "")
+                                    } else day.date.dayOfMonth.toString()
+                                    CalendarCellDates(width, measurer, if (today) "$primary •" else primary,
+                                        if (settings.primaryCalendar == CalendarSystem.HEBREW) day.date.dayOfMonth.toString()
+                                        else formatter.formatHebrewNumber(day.hebrewDay).replace("׳", "").replace("״", ""),
+                                        onCell.copy(alpha = alpha), selected)
+                                    Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        listOf(day.holiday, day.parsha, day.specialParsha, day.omer).filter { it.isNotEmpty() }.flatMap { it.split(" · ") }.forEach { label ->
+                                            CalendarCellLabel(width.toFloat(), measurer, label, onCell.copy(alpha = alpha * 0.9f))
+                                        }
+                                        if (count > 0) {
+                                            if (settings.showEventBasics) {
+                                                val event = dayEvents.first()
+                                                val clock = event.start?.let { TimeFormatting.format(it, ZoneId.of(event.zoneId), settings.copy(showSeconds = false), DateFormat.is24HourFormat(LocalContext.current), locale) }
+                                                val openEvent = { model.select(day.date); onEvent(event) }
+                                                Text((if (event.allDay) "" else clock?.let { "\u2066$it\u2069 " }.orEmpty()) + event.title,
+                                                    modifier = Modifier.fillMaxWidth().combinedClickable(onClick = openEvent, onDoubleClick = openEvent),
+                                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = onCell)
+                                                if (count > 1) Text(tr("+${count - 1} more", "+${count - 1} נוספים"), maxLines = 1, style = MaterialTheme.typography.labelSmall, color = onCell)
+                                            } else Text("• $count", style = MaterialTheme.typography.labelSmall, color = onCell)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-
                 }
             }
         }
-        val chosen = engine.day(s.date, settings)
+        val chosen = s.month.days.first { it.date == s.date }
         listOf(chosen.holiday, chosen.parsha, chosen.specialParsha, chosen.omer).filter { it.isNotBlank() }.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
 
     }
 }
 
 /** Keep both date numbers intact when accessibility text no longer fits side by side. */
-@Composable private fun CalendarCellDates(date: String, primary: String, secondary: String, color: Color, selected: Boolean) {
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+@Composable private fun CalendarCellDates(width: Int, measurer: androidx.compose.ui.text.TextMeasurer, primary: String, secondary: String, color: Color, selected: Boolean) {
     val primaryStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     val secondaryStyle = MaterialTheme.typography.labelSmall
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val primaryWidth = measurer.measure(primary, primaryStyle).size.width.coerceAtLeast(1)
-        val secondaryWidth = measurer.measure(secondary, secondaryStyle).size.width
-        val fittedPrimary = primaryStyle.copy(fontSize = primaryStyle.fontSize * (constraints.maxWidth.toFloat() / primaryWidth).coerceAtMost(1f))
-        if (primaryWidth + secondaryWidth > constraints.maxWidth) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                Text(primary, style = fittedPrimary, color = color, maxLines = 1, softWrap = false)
-                Text(secondary, modifier = Modifier.align(Alignment.Start), style = secondaryStyle, color = color.copy(alpha = color.alpha * 0.75f), maxLines = 1, softWrap = false)
-            }
-        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    val primaryWidth = measurer.measure(primary, primaryStyle).size.width.coerceAtLeast(1)
+    val secondaryWidth = measurer.measure(secondary, secondaryStyle).size.width
+    val fittedPrimary = primaryStyle.copy(fontSize = primaryStyle.fontSize * (width.toFloat() / primaryWidth).coerceAtMost(1f))
+    if (primaryWidth + secondaryWidth > width) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Text(primary, style = fittedPrimary, color = color, maxLines = 1, softWrap = false)
-            Text(secondary, style = secondaryStyle, color = color.copy(alpha = color.alpha * 0.75f), maxLines = 1, softWrap = false)
+            Text(secondary, modifier = Modifier.align(Alignment.Start), style = secondaryStyle, color = color.copy(alpha = color.alpha * 0.75f), maxLines = 1, softWrap = false)
         }
+    } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(primary, style = fittedPrimary, color = color, maxLines = 1, softWrap = false)
+        Text(secondary, style = secondaryStyle, color = color.copy(alpha = color.alpha * 0.75f), maxLines = 1, softWrap = false)
     }
 }
 
@@ -293,32 +378,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleItems(
 }
 
 /** Wrap at measured word boundaries, including Hebrew; never split a built-in label mid-word. */
-@Composable private fun CalendarCellLabel(text: String, color: Color) {
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+@Composable private fun CalendarCellLabel(width: Float, measurer: androidx.compose.ui.text.TextMeasurer, text: String, color: Color) {
     val style = MaterialTheme.typography.labelSmall
     val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-        val compact = text.replace("ראש חודש ", "ר״ח ").replace("פרשת ", "")
-        val singleLine = compact.startsWith("ר״ח ") || compact.startsWith("Rosh Chodesh ")
-        val words = compact.split(Regex("\\s+"))
-        val lines = remember(text, width, style, density.fontScale) {
-            if (singleLine) listOf(compact) else buildList {
-                var line = ""
-                for (word in words) {
-                    val candidate = if (line.isBlank()) word else "$line $word"
-                    if (line.isNotBlank() && measurer.measure(candidate, style).size.width > width) { add(line); line = word }
-                    else line = candidate
-                }
-                if (line.isNotBlank()) add(line)
+    val compact = text.replace("ראש חודש ", "ר״ח ").replace("פרשת ", "")
+    val singleLine = compact.startsWith("ר״ח ") || compact.startsWith("Rosh Chodesh ")
+    val words = compact.split(Regex("\\s+"))
+    val lines = remember(text, width, style, density.fontScale) {
+        if (singleLine) listOf(compact) else buildList {
+            var line = ""
+            for (word in words) {
+                val candidate = if (line.isBlank()) word else "$line $word"
+                if (line.isNotBlank() && measurer.measure(candidate, style).size.width > width) { add(line); line = word }
+                else line = candidate
             }
+            if (line.isNotBlank()) add(line)
         }
-        Column {
-            lines.forEach { line ->
-                val measured = measurer.measure(line, style).size.width.coerceAtLeast(1)
-                val scale = (width / measured).coerceAtMost(1f)
-                Text(line, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, softWrap = false, maxLines = 1, style = style.copy(fontSize = style.fontSize * scale), color = color)
-            }
+    }
+    Column {
+        lines.forEach { line ->
+            val measured = measurer.measure(line, style).size.width.coerceAtLeast(1)
+            val scale = (width / measured).coerceAtMost(1f)
+            Text(line, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, softWrap = false, maxLines = 1, style = style.copy(fontSize = style.fontSize * scale), color = color)
         }
     }
 }

@@ -12,6 +12,15 @@ class WidgetRolloverTest {
     private val data = AppData(profiles = listOf(profile), places = listOf(place), settings = AppSettings(activeProfileId = profile.id, location = LocationBinding(savedId = place.id)))
     private val morning = LocalDate.of(2026, 11, 4).atStartOfDay(place.zone()).toInstant()
 
+    @Test fun learningDateAdvancesAtSunsetOnErevRoshChodesh() {
+        val date = LocalDate.of(2026, 11, 9)
+        val boundary = CalculationEngine().seaLevelSunset(date, place)!!
+        val calendar = CalendarEngine()
+        assertEquals(date, calendar.currentHebrewDate(boundary.minusMillis(1), place, true).first)
+        assertEquals(date.plusDays(1), calendar.currentHebrewDate(boundary, place, true).first)
+        assertEquals(date, calendar.currentHebrewDate(boundary, place, false).first)
+    }
+
     @Test fun passedRowDisappearsSecondBecomesFirstAndBottomIsRefilled() {
         val before = upcomingWidgetZmanim(data, profile, place, morning).take(3)
         assertEquals(3, before.size)

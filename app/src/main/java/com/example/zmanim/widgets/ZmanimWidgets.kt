@@ -38,19 +38,22 @@ open class CalendarWidget(private val kind: WidgetKind, private val dateCalendar
             val place = data.widgetPlace(config)
             // Glance can keep this composition alive across updateAll calls. Read time and
             // repository state inside it so boundary updates never reuse captured rows.
-            val now by produceState(Instant.now(), data, config) {
+            val refreshTime by WidgetUpdates.renderTime.collectAsState()
+            val now by produceState(Instant.now(), data, config, refreshTime) {
                 while (true) {
                     value = Instant.now()
-                    delay(Duration.between(value, nextWidgetBoundary(data, config, value)).toMillis().coerceAtLeast(1))
+                    val boundary = nextWidgetBoundary(data, config, value)
+                    delay(Duration.between(Instant.now(), boundary).toMillis().coerceAtLeast(1))
                 }
             }
             val today = now.atZone(place?.zone() ?: ZoneId.systemDefault()).toLocalDate()
-            val hebrew = settings.labels == LabelLanguage.HEBREW
+            val widgetDate = if (kind == WidgetKind.COMBINED || kind == WidgetKind.DATE)
+                CalendarEngine().currentHebrewDate(now, place, config.sunsetRollover) else null to null
             val openCalendar = widgetLaunch(context, widgetId, "calendar", today)
             val openZmanim = widgetLaunch(context, widgetId, if (place == null) "location" else "zmanim", today)
             val rows: List<WidgetLine> = when (kind) {
                 WidgetKind.DATE -> emptyList()
-                WidgetKind.COMBINED -> app.learning.rows(today, config.learning, settings).map { row ->
+                WidgetKind.COMBINED -> widgetDate.first?.let { date -> app.learning.rows(date, config.learning, settings) }.orEmpty().map { row ->
                     WidgetLine(row.label, row.value, if (config.openingView == OpeningView.ZMANIM) openZmanim else openCalendar)
                 }
                 WidgetKind.EVENTS -> {
@@ -68,17 +71,11 @@ open class CalendarWidget(private val kind: WidgetKind, private val dateCalendar
                     }
                 }
                 WidgetKind.ZMANIM -> {
-                    val profile = data.profile(config.profileId ?: settings.activeProfileId)
-                    if (profile == null || place == null) emptyList() else upcomingWidgetZmanim(data, profile, place, now)
-                        .take(config.itemCount.coerceIn(1, 10)).map { z ->
-                            val instant = (z.value as CalculationValue.Time).instant
-                            WidgetLine(com.example.zmanim.ui.methodLabel(z.id, profile, hebrew),
-                                (if (instant.atZone(place.zone()).toLocalDate() == today) "" else instant.atZone(place.zone()).format(java.time.format.DateTimeFormatter.ofPattern("EEE", productLocale)) + " · ") +
-                                TimeFormatting.format(instant, place, settings, android.text.format.DateFormat.is24HourFormat(context), productLocale), openZmanim, instant.toEpochMilli())
-                        }
+                    widgetZmanRows(context, data, config, place, now, openZmanim)
+
                 }
             }
-            WidgetContent(kind, config, data, place, now, rows, openCalendar, openZmanim, context)
+            WidgetContent(kind, config, data, place, now, widgetDate, rows, openCalendar, openZmanim, context)
         }
     }
 }
@@ -101,7 +98,23 @@ private fun kotlinx.coroutines.CoroutineScope.launchWidgetDelete(app: ZmanimAppl
     app.awaitData(); app.repository.update { it.copy(widgets = it.widgets.filterNot { w -> w.id.toIntOrNull()?.let { it in ids } == true }) }
 }
 class EventsWidgetReceiver : BaseWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = EventsWidget() }
-class ZmanimWidgetReceiver : BaseWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = ZmanimWidget() }
+class ZmanimWidgetReceiver : BaseWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = ZmanimWidget()
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val app = context.applicationContext as ZmanimApplication
+        app.runBackground(goAsync()) {
+            val missing = ids.filter { id -> app.repository.data.widgets.none { it.id == id.toString() } }
+            if (missing.isNotEmpty()) app.repository.update { data ->
+                data.copy(widgets = data.widgets + missing.filter { id -> data.widgets.none { it.id == id.toString() } }
+                    .map { WidgetConfig(it.toString(), WidgetKind.ZMANIM) })
+            }
+            ids.forEach { renderZmanWidget(context, manager, it, app.repository.data) }
+        }
+    }
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: android.os.Bundle) {
+        onUpdate(context, manager, intArrayOf(id))
+    }
+}
 class DateWidgetReceiver : BaseWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = DateWidget() }
 class GregorianDateWidgetReceiver : BaseWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = GregorianDateWidget() }
 class CompactDateWidgetReceiver : BaseWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = CompactDateWidget() }
@@ -134,9 +147,22 @@ internal fun nextWidgetBoundary(data: AppData, config: WidgetConfig, now: Instan
 }
 
 object WidgetUpdates {
+    val renderTime = kotlinx.coroutines.flow.MutableStateFlow(Instant.EPOCH)
+
     suspend fun refresh(context: Context, data: AppData) {
-        EventsWidget().updateAll(context); ZmanimWidget().updateAll(context); DateWidget().updateAll(context); GregorianDateWidget().updateAll(context); CombinedWidget().updateAll(context)
+        // Arm the next deadline before rendering. A slow launcher update can cross a
+        // boundary, and a failure in another widget must not consume our only alarm.
+        scheduleNextBoundary(context, data)
+        renderTime.value = Instant.now()
+        val manager = AppWidgetManager.getInstance(context)
+        manager.getAppWidgetIds(ComponentName(context, ZmanimWidgetReceiver::class.java)).forEach { id ->
+            renderZmanWidget(context, manager, id, data)
+        }
+        EventsWidget().updateAll(context); DateWidget().updateAll(context); GregorianDateWidget().updateAll(context); CombinedWidget().updateAll(context)
         CompactDateWidget().updateAll(context); CompactGregorianDateWidget().updateAll(context)
+    }
+
+    private fun scheduleNextBoundary(context: Context, data: AppData) {
         val now = Instant.now()
         val boundaries = data.widgets.map { nextWidgetBoundary(data, it, now) }.toMutableList()
         if (data.settings.dateNotification) {
@@ -146,20 +172,35 @@ object WidgetUpdates {
             }
         }
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val pi = PendingIntent.getBroadcast(context, 300, Intent(context, WidgetBoundaryReceiver::class.java).setAction("com.example.zmanim.WIDGET_BOUNDARY"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        alarms.cancel(pi)
-        boundaries.minOrNull()?.let {
-            try {
-                if (android.os.Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, it.toEpochMilli(), pi)
-                else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, it.toEpochMilli(), pi)
-            } catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, it.toEpochMilli(), pi) }
+        val deadline = boundaries.minOrNull()
+        val alarmIntent = Intent(context, WidgetBoundaryReceiver::class.java)
+            .setAction("com.example.zmanim.WIDGET_BOUNDARY")
+            .putExtra("scheduledMillis", deadline?.toEpochMilli() ?: 0L)
+        val pi = PendingIntent.getBroadcast(context, 300, alarmIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (deadline == null) {
+            alarms.cancel(pi)
+            return
         }
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline.toEpochMilli(), pi)
+            else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline.toEpochMilli(), pi)
+        } catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline.toEpochMilli(), pi) }
     }
 }
 class WidgetBoundaryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val pending = goAsync(); val app = context.applicationContext as ZmanimApplication
-        app.runBackground(pending) { WidgetUpdates.refresh(context, it.repository.data); it.reminders.updateDateNotification(it.repository.data) }
+        val received = System.currentTimeMillis()
+        val scheduled = intent.getLongExtra("scheduledMillis", 0L)
+        val pending = goAsync()
+        val app = context.applicationContext as ZmanimApplication
+        val diagnostics = context.getSharedPreferences("widget-rollover", Context.MODE_PRIVATE)
+        diagnostics.edit().putLong("lastScheduledBoundary", scheduled).putLong("lastDelivery", received)
+            .remove("lastRefreshComplete").apply()
+        app.runBackground(pending) {
+            WidgetUpdates.refresh(context, it.repository.data)
+            diagnostics.edit().putLong("lastRefreshComplete", System.currentTimeMillis()).apply()
+            it.reminders.updateDateNotification(it.repository.data)
+        }
     }
 }
 

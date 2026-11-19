@@ -27,7 +27,7 @@ internal fun AppData.widgetPlace(config: WidgetConfig): Place? =
     place()
 
 @Composable internal fun WidgetContent(kind: WidgetKind, config: WidgetConfig, data: AppData, place: Place?,
-    now: Instant, rows: List<WidgetLine>, openCalendar: Intent, openZmanim: Intent, context: Context) {
+    now: Instant, widgetDate: Pair<LocalDate?, String?>, rows: List<WidgetLine>, openCalendar: Intent, openZmanim: Intent, context: Context) {
     val size = LocalSize.current
     val dark = data.settings.appearance == Appearance.DARK || data.settings.appearance == Appearance.SYSTEM &&
         context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -44,9 +44,8 @@ internal fun AppData.widgetPlace(config: WidgetConfig): Place? =
         WidgetKind.EVENTS -> if (dark) R.drawable.widget_events_background_dark else R.drawable.widget_events_background
         WidgetKind.ZMANIM -> if (dark) R.drawable.widget_zmanim_background_dark else R.drawable.widget_zmanim_background
     }
-    val today = LocalDate.now(place?.zone() ?: ZoneId.systemDefault())
-    val (hebrewDate, dateError) = if (kind in setOf(WidgetKind.DATE, WidgetKind.COMBINED))
-        CalendarEngine().currentHebrewDate(now, place, config.sunsetRollover) else null to null
+    val today = now.atZone(place?.zone() ?: ZoneId.systemDefault()).toLocalDate()
+    val (hebrewDate, dateError) = widgetDate
     val padding = if (kind == WidgetKind.DATE) { if (size.height < 80.dp) 6.dp else if (size.height < 120.dp) 8.dp else 12.dp } else if (size.height < 90.dp) 10.dp else 14.dp
     val root = GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(background)).padding(padding)
     if (kind == WidgetKind.DATE) {
@@ -165,7 +164,7 @@ internal fun AppData.widgetPlace(config: WidgetConfig): Place? =
                 items(rows) { row -> Line(row, row == rows.firstOrNull()) }
             } else rows.forEachIndexed { index, row -> Line(row, index == 0) }
             if (kind == WidgetKind.ZMANIM && size.height >= 160.dp) Text((place?.name?.let { "$it · " } ?: "") +
-                text("Updated ", "עודכן ") + now.atZone(place?.zone() ?: ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")),
+                text("Updated ", "עודכן ") + TimeFormatting.updatedTime(now, place?.zone() ?: ZoneId.systemDefault(), data.settings, android.text.format.DateFormat.is24HourFormat(context), locale),
                 style = TextStyle(color = ColorProvider(muted), fontSize = 10.sp), maxLines = 1)
             if (place?.isStale(now) == true && kind == WidgetKind.ZMANIM) Text(text("Refresh device location", "יש לרענן את מיקום המכשיר"), style = TextStyle(color = ColorProvider(accent), fontSize = 10.sp), maxLines = 1)
         }

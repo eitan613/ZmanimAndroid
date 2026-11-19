@@ -52,7 +52,16 @@ class LearningSchedules(private val context: Context) {
                     else -> if (he) "לא זמין לתאריך זה · ${provider.validFrom}–${provider.validThrough}" else "Unavailable for this date · ${provider.validFrom}–${provider.validThrough}"
                 }
             }
-            if (value.isBlank()) null else LearningRow(if (he) provider.he else provider.en, value)
+            if (value.isBlank()) null else LearningRow(if (he) provider.he else provider.en,
+                if (id == "chafetz-chaim") hebrewLearningReference(value) else value)
         }
     }
+}
+
+private val referenceNumber = Regex("[0-9]+")
+internal fun hebrewLearningReference(reference: String): String {
+    val formatter = CalendarEngine().formatter(true)
+    return referenceNumber.replace(reference) {
+        formatter.formatHebrewNumber(it.value.toInt()).replace("׳", "").replace("״", "")
+    }.replace('.', ':').replace('-', '–')
 }

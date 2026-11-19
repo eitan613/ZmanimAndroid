@@ -29,14 +29,14 @@ class CalendarGateway(private val context: Context) {
         val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
             ContentUris.appendId(it, from.toEpochMilli()); ContentUris.appendId(it, until.toEpochMilli())
         }.build()
-        return resolver.query(uri, arrayOf("event_id", "title", "begin", "end", "allDay", "eventTimezone", "calendar_id"),
+        return resolver.query(uri, arrayOf("event_id", "title", "begin", "end", "allDay", "eventTimezone", "calendar_id", "description"),
             "calendar_id IN (${selected.joinToString(",") { "?" }})", selected.map(Long::toString).toTypedArray(), "begin ASC")?.use { c ->
             buildList { while (c.moveToNext()) {
                 val start = Instant.ofEpochMilli(c.getLong(2)); val end = Instant.ofEpochMilli(c.getLong(3))
                 val zone = runCatching { ZoneId.of(c.getString(5)) }.getOrDefault(ZoneId.systemDefault())
                 add(Occurrence("device:${c.getLong(0)}:$start", "device:${c.getLong(0)}", start.atZone(if (c.getInt(4) != 0) ZoneOffset.UTC else zone).toLocalDate(),
                     c.getString(1) ?: "Untitled event", start, end, c.getInt(4) != 0, zone.id,
-                    sourceCalendarId = c.getLong(6), providerId = c.getLong(0)))
+                    sourceCalendarId = c.getLong(6), providerId = c.getLong(0), description = c.getString(7).orEmpty()))
             } }
         }.orEmpty()
     }

@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
             val snackbar = remember { SnackbarHostState() }
             val entry by nav.currentBackStackEntryAsState()
             val route = entry?.destination?.route ?: "calendar"
+            LaunchedEffect(route) { model.showTimeline.value = route == "zmanim" }
             var dialog by rememberSaveable { mutableStateOf<String?>(null) }
             var editing by rememberDraft<Event?>("editing-event", null)
             var occurrenceSnapshot by rememberDraft<OccurrenceSnapshot?>("editing-occurrence", null)
@@ -183,8 +184,27 @@ class MainActivity : ComponentActivity() {
                                 composable("calendar") { CalendarScreen(s, model, onNewEvent = { start -> editing = Event(title = "", anchorDate = start.date.toString(), localTime = (start.time ?: java.time.LocalTime.of(9, 0)).toString(), zoneId = s.data.place()?.zoneId ?: java.time.ZoneId.systemDefault().id,
                                         location = LocationBinding(), profileId = s.data.settings.activeProfileId); nativeId = null; nativeCalendar = null; occurrenceSnapshot = null; dialog = "event" },
                                     onZmanim = { nav.navigate("zmanim") }, onEvent = openEvent, onGoTo = { dialog = "go-to" }, onSettings = { nav.navigate("settings") }, onLocations = { dialog = "locations" }, onHelp = { dialog = "help" }) }
-                                composable("zmanim") { ZmanimScreen(s, model, onProfiles = { dialog = "profiles" }, onMethods = { model.act { if (model.repository.data.profile() == null) model.repository.saveProfile(Profile()); dialog = "methods" } }, onLocations = { dialog = "locations" }, onCustom = { model.act { if (model.repository.data.profile() == null) model.repository.saveProfile(Profile()); dialog = "custom" } }, onGoTo = { dialog = "go-to" }, onSettings = { nav.navigate("settings") }, onHelp = { dialog = "help" }, onReminders = { dialog = "reminders" }, onProfileSettings = { dialog = "active-profile" }) }
+                                composable("zmanim") { ZmanimScreen(s, model, onProfiles = { dialog = "profiles" }, onMethods = { model.act { if (model.repository.data.profile() == null) model.repository.saveProfile(Profile(selected = starterZmanim(s.data.settings.inIsrael ?: s.data.place()?.holidayInIsrael))); dialog = "methods" } }, onLocations = { dialog = "locations" }, onCustom = { model.act { if (model.repository.data.profile() == null) model.repository.saveProfile(Profile(selected = starterZmanim(s.data.settings.inIsrael ?: s.data.place()?.holidayInIsrael))); dialog = "custom" } }, onGoTo = { dialog = "go-to" }, onSettings = { nav.navigate("settings") }, onHelp = { dialog = "help" }, onReminders = { dialog = "reminders" }, onProfileSettings = { dialog = "active-profile" }) }
                                 composable("settings") { SettingsScreen(s, model, permission, onProfiles = { dialog = "profiles" }, onLocations = { dialog = "locations" }, onBackup = { dialog = "backup" }, onBack = { nav.popBackStack() }) }
+                            }
+                            var region by rememberSaveable { mutableStateOf<Boolean?>(null) }
+                            if (!s.data.settings.onboardingComplete && dialog == null) {
+                                val israel = region ?: s.data.settings.inIsrael ?: s.data.place()?.holidayInIsrael
+                                AlertDialog(onDismissRequest = {}, title = { Text(tr("Set up Zmanim", "הגדרת זמנים")) }, text = {
+                                    Column {
+                                        Choice(tr("Holiday schedule and default zmanim", "סדר חגים וזמני ברירת מחדל"), israel,
+                                            listOf<Boolean?>(true, false), { value -> when(value) {
+                                                true -> tr("Israel", "ישראל")
+                                                false -> tr("Outside Israel", "חוץ לארץ")
+                                                null -> tr("Choose region", "בחירת אזור")
+                                            } }, { region = it })
+                                        TextButton(onClick = { dialog = "locations" }) {
+                                            Text(s.data.place()?.name ?: tr("Choose location", "בחירת מקום"))
+                                        }
+                                    }
+                                }, confirmButton = { Button(enabled = israel != null, onClick = {
+                                    israel?.let { model.act { model.repository.completeSetup(it) } }
+                                }) { Text(tr("Continue", "המשך")) } })
                             }
                             when (dialog) {
                                 "event" -> EventEditor(s, model, editing, selectedOccurrence, nativeId, nativeCalendar, { dialog = null })
@@ -193,7 +213,7 @@ class MainActivity : ComponentActivity() {
                                 "reminders" -> ProfileRemindersDialog(s, model) { dialog = null }
                                 "active-profile" -> s.data.profile()?.let { ProfileEditor(it, s, model) { dialog = null } }
                                 "profiles" -> ProfilesDialog(s, model) { dialog = null }
-                                "methods" -> s.data.profile()?.let { MethodPicker(it, s, model, onCustom = { dialog = "custom" }) { dialog = null } }
+                                "methods" -> s.data.profile()?.let { MethodPicker(it, s, model, onCustom = { dialog = "custom" }, onConfigure = { dialog = "active-profile" }) { dialog = null } }
                                 "custom" -> s.data.profile()?.let { CustomZmanDialog(it, s, model) { dialog = null } }
                                 "locations" -> LocationsDialog(s, model, permission) { dialog = null }
                                 "go-to" -> GoToDialog(s.date, { model.select(it); dialog = null }, { dialog = null }, settings.primaryCalendar)

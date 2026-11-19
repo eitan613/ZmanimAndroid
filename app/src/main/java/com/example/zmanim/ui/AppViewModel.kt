@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.channels.Channel
 
 data class DayZmanim(val date: LocalDate, val values: List<CalculatedZman>)
-data class ScreenData(val data: AppData, val date: LocalDate, val now: Instant,
+data class ScreenData(val data: AppData, val date: LocalDate,
     val month: MonthModel, val occurrences: List<Occurrence>, val timeline: List<DayZmanim>,
     val calendars: List<DeviceCalendar>, val error: String? = null)
 
@@ -23,7 +23,9 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
     val app = application as ZmanimApplication
     val repository get() = app.repository
     val selectedDay = saved.getStateFlow("selected-day", LocalDate.now().toEpochDay())
-    private val now = MutableStateFlow(Instant.now())
+    private val clock = MutableStateFlow(Instant.now())
+    val now = clock.asStateFlow()
+    val showTimeline = MutableStateFlow(false)
     private val revision = MutableStateFlow(0L)
     private val timelineBounds = MutableStateFlow(-2L to 3L)
     private val _screen = MutableStateFlow<ScreenData?>(null)
@@ -37,7 +39,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         ticker?.cancel(); ticker = null
         if (visible) ticker = viewModelScope.launch {
             while (true) {
-                now.value = Instant.now()
+                clock.value = Instant.now()
                 if (saved.get<Boolean>("follow-today") != false) {
                     val zone = runCatching { repository.data.place()?.zone() }.getOrNull() ?: ZoneId.systemDefault()
                     val today = LocalDate.now(zone).toEpochDay()
@@ -53,7 +55,8 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         } }
         viewModelScope.launch {
             // Recompute on data/day/window changes, not on every countdown tick.
-            combine(repository.state, selectedDay, timelineBounds, revision) { state, epoch, bounds, _ -> Triple(state, epoch, bounds) }
+            val activeBounds = combine(timelineBounds, showTimeline) { bounds, visible -> bounds.takeIf { visible } }.distinctUntilChanged()
+            combine(repository.state, selectedDay, activeBounds, revision) { state, epoch, bounds, _ -> Triple(state, epoch, bounds) }
                 .collectLatest { (state, epoch, bounds) ->
                     val data = (state as? RepositoryState.Ready)?.data ?: return@collectLatest
                     val date = LocalDate.ofEpochDay(epoch)
@@ -77,7 +80,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                         val managedProviderIds = data.exports.filter { it.state == "MANAGED" }.map { it.providerId }.toSet()
                         val place = data.place()
                         val profile = data.profile()
-                        val timeline = if (place == null || profile == null || profile.selected.isEmpty()) emptyList() else
+                        val timeline = if (bounds == null || place == null || profile == null || profile.selected.isEmpty()) emptyList() else
                             (bounds.first..bounds.second).map { offset ->
                                 val day = date.plusDays(offset)
                                 DayZmanim(day, CalculationEngine().calculate(CalculationQuery(day, place, profile, inIsrael = data.settings.inIsrael ?: false)).filter { z ->
@@ -85,13 +88,13 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
                                     group !in profile.hiddenGroups
                                 })
                             }
-                        ScreenData(data, date, now.value, month, (local + device.filter { it.providerId !in managedProviderIds }).sortedWith(compareBy({ it.date }, { it.start })),
+                        ScreenData(data, date, month, (local + device.filter { it.providerId !in managedProviderIds }).sortedWith(compareBy({ it.date }, { it.start })),
                             timeline, runCatching { app.calendars.calendars() }.getOrDefault(emptyList()), error)
                     }
                     _screen.value = result
                 }
         }
-        viewModelScope.launch { now.collect { tick -> _screen.value = _screen.value?.copy(now = tick) } }
+
     }
     fun select(date: LocalDate) { saved["follow-today"] = false; saved["selected-day"] = date.toEpochDay(); timelineBounds.value = -2L to 3L }
     fun today() {
@@ -130,7 +133,7 @@ class AppViewModel(application: Application, private val saved: SavedStateHandle
         repository.update { data ->
             if (follow) data.copy(devicePlace = fix, settings = data.settings.copy(location = LocationBinding(LocationMode.FOLLOW)))
             else {
-                val snapshot = fix.copy(id = AppRepository.SNAPSHOT_ID, name = "Current location")
+                val snapshot = fix.copy(id = AppRepository.SNAPSHOT_ID)
                 data.copy(devicePlace = fix, places = data.places.filterNot { it.id == snapshot.id } + snapshot,
                     settings = data.settings.copy(location = LocationBinding(LocationMode.SAVED, snapshot.id)))
             }

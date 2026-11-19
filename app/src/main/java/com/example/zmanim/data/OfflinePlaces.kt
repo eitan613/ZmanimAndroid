@@ -37,6 +37,21 @@ class OfflinePlaces(private val context: Context) {
             }.toList()
         }
     }
+    fun devicePlaceName(latitude: Double, longitude: Double): String =
+        nearbyCity(latitude, longitude)?.name ?: "%.4f, %.4f".format(Locale.ROOT, latitude, longitude)
+
+    private fun nearbyCity(latitude: Double, longitude: Double): City? {
+        val scale = kotlin.math.cos(Math.toRadians(latitude))
+        var closest: City? = null
+        var bestKm = 5.0
+        for (city in cities) {
+            if (kotlin.math.abs(city.latitude - latitude) > 0.05) continue
+            val delta = (city.longitude - longitude + 540) % 360 - 180
+            val km = kotlin.math.hypot(city.latitude - latitude, delta * scale) * 111.2
+            if (km < bestKm) { closest = city; bestKm = km }
+        }
+        return closest
+    }
     private data class IndexedCity(val city: City, val names: List<String>, val loose: List<String>)
     private val searchIndex by lazy {
         cities.map { city ->

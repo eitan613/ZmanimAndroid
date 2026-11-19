@@ -7,6 +7,8 @@ import com.example.zmanim.domain.*
 @Composable fun methodExplanation(id: String, profile: Profile?): String {
     profile?.custom?.find { it.id == id }?.let { return formulaText(it, profile.custom) }
     val method = MethodCatalog.byId[id] ?: return tr("This calculation is no longer available.", "חישוב זה אינו קיים עוד.")
+    if (id == "shabbos-end") return tr("Saturday night, using your configured minutes, solar angle, or Gra temporal hours.", "במוצאי שבת, לפי הדקות, זווית השמש או השעות הזמניות שבחרתם.")
+    if (id == "tzais20-adjusted") return tr("20 fixed minutes after sunset at the location’s elevation.", "20 דקות קבועות לאחר השקיעה לפי גובה המקום.")
     val definition = method.definition
     val policy = if (method.supportsHalfDays) tr(
         if (profile?.options?.astronomicalHalfDays == true) "Current profile: separate morning/afternoon temporal hours." else "Current profile: full-day temporal hours.",

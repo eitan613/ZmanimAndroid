@@ -59,6 +59,8 @@ data class CalculationOptions(
     val useElevation: Boolean = false,
     val astronomicalChatzos: Boolean = true,
     val astronomicalHalfDays: Boolean = false,
+    val shabbosEndKind: FormulaKind = FormulaKind.FIXED_MINUTES,
+    val shabbosEndAmount: Double? = null,
     val candleLightingMinutes: Double? = null,
     val ateretTorahMinutes: Double? = null,
     val candleLightingNightfallId: String? = null,
@@ -68,6 +70,9 @@ data class CalculationOptions(
 data class CustomZman(
     val id: String = newId(), val name: String, val hebrewName: String = "",
     val kind: FormulaKind, val base: String = "sea-level-sunset", val amount: Double = 0.0,
+    val weekdays: Set<Int> = (1..7).toSet(),
+    val requiresCandleLighting: Boolean = false,
+    val excludeShabbosAndYomTov: Boolean = false,
     val side: SolarSide = SolarSide.EVENING,
     val dayStart: String = "sea-level-sunrise", val dayEnd: String = "sea-level-sunset",
 ) {
@@ -94,6 +99,16 @@ data class Profile(
     val reminders: List<ZmanReminder> = emptyList(), val remindersEnabled: Boolean = true,
     val displayNames: Map<String, String> = emptyMap(),
 )
+
+fun starterZmanim(inIsrael: Boolean?): List<String> = listOf(
+    "alos18-degrees", "alos72-minutes", "misheyakir11-point5-degrees", "sea-level-sunrise",
+    "sof-zman-shma-gra", "sof-zman-tfila-gra", "sun-transit", "mincha-gedola-gragreater-than30",
+    "mincha-ketana-gra", "plag-hamincha-gra", "sea-level-sunset", "sunset",
+) + listOfNotNull(when (inIsrael) {
+    true -> "tzais20-adjusted"
+    false -> "tzais-geonim8-point5-degrees"
+    null -> null
+})
 
 @Serializable
 data class Recurrence(
@@ -195,6 +210,7 @@ data class Occurrence(
     val start: Instant?, val end: Instant?, val allDay: Boolean, val zoneId: String,
     val unavailableReason: String? = null, val sourceCalendarId: Long? = null, val providerId: Long? = null,
     val applicable: Boolean = true,
+    val description: String = "",
 )
 
 @Serializable

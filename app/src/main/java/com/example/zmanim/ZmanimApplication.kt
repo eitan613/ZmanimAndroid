@@ -34,8 +34,8 @@ class ZmanimApplication : Application() {
     @Volatile var maintenanceError: String? = null
     override fun onCreate() {
         super.onCreate()
-        repository = AppRepository(this)
         places = OfflinePlaces(this)
+        repository = AppRepository(this, places)
         calendars = CalendarGateway(this)
         reminders = ReminderScheduler(this)
         location = DeviceLocation(this, places)

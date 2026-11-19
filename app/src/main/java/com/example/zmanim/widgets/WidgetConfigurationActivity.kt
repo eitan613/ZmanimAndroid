@@ -39,7 +39,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                             WidgetUpdates.refresh(this@WidgetConfigurationActivity, app.repository.data)
                             setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)); finish()
                         }) {
-                            if (kind in setOf(WidgetKind.EVENTS, WidgetKind.ZMANIM)) Choice(tr("Number of items", "מספר פריטים"), config.itemCount,
+                            if (kind == WidgetKind.EVENTS) Choice(tr("Number of items", "מספר פריטים"), config.itemCount,
                                 (1..10).toList(), { it.toString() }, { config = config.copy(itemCount = it) })
                             Text(when (kind) {
                                 WidgetKind.DATE -> tr("A compact date badge. Fits 1 × 1 or 2 × 1 cells; resize to show a larger date.", "תג תאריך קומפקטי. מתאים ל־1 × 1 או 2 × 1 משבצות וניתן להגדלה.")
@@ -52,6 +52,9 @@ class WidgetConfigurationActivity : ComponentActivity() {
                                 startActivity(Intent(this@WidgetConfigurationActivity, com.example.zmanim.MainActivity::class.java).putExtra("destination", "location"))
                             }) { Text(tr("Set app location", "הגדרת מיקום האפליקציה")) }
                             if (kind == WidgetKind.ZMANIM) {
+                                if (!app.reminders.preciseAccess()) TextButton(onClick = {
+                                    startActivity(app.reminders.exactAccessIntent())
+                                }) { Text(tr("Allow exact alarms for timely widget updates", "מתן הרשאה לתזמון מדויק של עדכוני היישומון")) }
                                 Choice(tr("Profile", "פרופיל"), config.profileId, listOf(null) + data.profiles.map { it.id },
                                     { value -> data.profiles.find { it.id == value }?.name ?: tr("Active app profile", "הפרופיל הפעיל באפליקציה") }, { config = config.copy(profileId = it) })
                                 Toggle(tr("Countdowns for all upcoming zmanim", "ספירה לאחור לכל הזמנים הקרובים"), config.countdown, { config = config.copy(countdown = it) })
@@ -60,7 +63,7 @@ class WidgetConfigurationActivity : ComponentActivity() {
                             if (kind in setOf(WidgetKind.DATE, WidgetKind.COMBINED)) Choice(tr("Open", "פתיחה"), config.openingView, OpeningView.entries, { enumName(it) }, { config = config.copy(openingView = it) })
                             if (kind == WidgetKind.DATE) Choice(tr("Calendar", "לוח"), config.calendar, CalendarSystem.entries, { enumName(it) }, { config = config.copy(calendar = it) })
                             if (kind == WidgetKind.COMBINED) {
-                                Text(tr("Daily learning uses the local civil date; date-badge sunset rollover does not advance these cycles.", "הלימוד היומי לפי התאריך האזרחי המקומי; החלפת תאריך בשקיעה אינה מקדמת את מחזורי הלימוד."))
+                                Text(tr("Daily learning follows the widget’s Hebrew date.", "הלימוד היומי לפי התאריך העברי ביישומון."))
                                 config.learning.forEachIndexed { index, key ->
                                     val provider = app.learning.providers.find { it.id == key }
                                     Text(provider?.let { if (LocalHebrew.current) it.he else it.en } ?: key)

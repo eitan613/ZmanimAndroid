@@ -137,7 +137,7 @@ private fun zoneName(id: String): String = id.replace('_', ' ').replace("/", " Â
     var lookup by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf(initial.zoneCandidates) }
     var israel by rememberSaveable { mutableStateOf(initial.holidayInIsrael) }
-    var use by rememberSaveable { mutableStateOf(false) }
+    var use by rememberSaveable { mutableStateOf(model.repository.data.place() == null) }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val moved = latitude.toDoubleOrNull() != initial.latitude || longitude.toDoubleOrNull() != initial.longitude
