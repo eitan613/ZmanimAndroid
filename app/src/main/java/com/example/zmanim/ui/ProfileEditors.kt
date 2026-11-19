@@ -116,8 +116,7 @@ import kotlinx.serialization.encodeToString
     }, { editing = null }) }
     deleting?.let { z ->
         val used = profile.custom.filter { z.id in it.references() }.map { it.name } +
-            s.data.events.filter { it.profileId == profile.id && it.methodId == z.id }.map { it.title } +
-            if (profile.options.candleLightingNightfallId == z.id) listOf(tr("Holiday candle lighting", "הדלקת נרות בחג")) else emptyList()
+            s.data.events.filter { it.profileId == profile.id && it.methodId == z.id }.map { it.title }
         ConfirmDialog(tr("Delete ${z.name}?", "למחוק את ${z.name}?"),
             if (used.isEmpty()) tr("Its selection and reminders will also be removed.", "גם הבחירה והתזכורות יוסרו.") else tr("Replace dependencies first: ", "יש להחליף תחילה את התלויות: ") + used.joinToString(),
             tr("Delete", "מחיקה"), { deleting = null }) {
@@ -185,11 +184,11 @@ import kotlinx.serialization.encodeToString
             draft = draft.copy(options = draft.options.copy(shabbosEndAmount = it.toDoubleOrNull()),
                 selected = if (it.isBlank()) draft.selected - "shabbos-end" else (draft.selected + "shabbos-end").distinct())
         }, numeric = true)
-        Choice(tr("Lighting candles for a second night of Yom Tov", "הדלקת נרות ללילה השני של יום טוב"), draft.options.candleLightingNightfallId,
-            listOf<String?>(null) + MethodCatalog.methods.filter { it.group == "nightfall" }.map { it.id } + draft.custom.map { it.id },
-            { id -> id?.let { methodLabel(it, draft, LocalLabelHebrew.current) } ?: tr("Select a nightfall calculation", "בחירת שיטת צאת הכוכבים") },
-            { id -> draft = draft.copy(options = draft.options.copy(candleLightingNightfallId = id)) })
-        Text(tr("When one Yom Tov leads directly into another, this sets the evening candle-lighting time. Until you choose a method, the app cannot calculate that time. Friday uses your before-sunset minhag. Saturday night uses your End of Shabbos rule.", "כאשר יום טוב אחד נמשך ליום טוב נוסף, שיטה זו קובעת את שעת ההדלקה בערב. כדי לחשב אותה יש לבחור שיטה. ביום שישי ההדלקה לפי מנהגכם לפני השקיעה, ובמוצאי שבת לפי זמן צאת השבת שהגדרתם."))
+        Toggle(tr("Second night of Yom Tov: use End of Shabbos time", "לילה שני של יום טוב: שימוש בזמן צאת השבת"),
+            draft.options.secondNightUsesShabbosEnd,
+            { enabled -> draft = draft.copy(options = draft.options.copy(secondNightUsesShabbosEnd = enabled)) },
+            tr("Off uses your Friday candle-lighting offset. Friday always uses that offset, and Saturday night always uses End of Shabbos.",
+                "כשהמתג כבוי משתמשים במרווח הדלקת הנרות של יום שישי. ביום שישי תמיד משתמשים במרווח הזה, ובמוצאי שבת תמיד בזמן צאת השבת."))
         if (draft.usesAteretTorah(s.data)) {
         Text(tr("The Ateret Torah day ends this many fixed minutes after sunset. Its temporal hour, Shema, tefillah, Mincha and plag depend on this boundary. This is separate from candle lighting.", "יום עטרת תורה מסתיים במספר דקות קבועות זה אחרי השקיעה. השעה הזמנית, שמע, תפילה, מנחה ופלג תלויים בגבול זה. זו הגדרה נפרדת מהדלקת נרות."))
         Field(tr("Ateret Torah: minutes after sunset", "עטרת תורה: דקות אחרי השקיעה"), ateret, {
@@ -238,7 +237,7 @@ import kotlinx.serialization.encodeToString
         draft = candidate.copy(selected = (candidate.selected + updated.id).distinct())
     }, { formula = null }) }
     deleteFormula?.let { z ->
-        val dependents = draft.custom.filter { z.id in it.references() }.map { it.name } + s.data.events.filter { it.profileId == draft.id && it.methodId == z.id }.map { it.title } + if (draft.options.candleLightingNightfallId == z.id) listOf("Holiday candle lighting") else emptyList()
+        val dependents = draft.custom.filter { z.id in it.references() }.map { it.name } + s.data.events.filter { it.profileId == draft.id && it.methodId == z.id }.map { it.title }
         ConfirmDialog(tr("Delete ${z.name}?", "למחוק את ${z.name}?"),
             if (dependents.isEmpty()) tr("This also removes its selection and reminders.", "הבחירה והתזכורות של זמן זה יוסרו גם הן.") else tr("Used by: ", "משמש את: ") + dependents.joinToString() + tr(". Replace these dependencies before deleting.", ". יש להחליף את התלויות לפני המחיקה."),
             tr("Delete", "מחיקה"), { deleteFormula = null }) {

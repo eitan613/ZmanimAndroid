@@ -66,6 +66,22 @@ class ProfileRulesTest {
         assertEquals(CalculationValue.NotApplicable, values("2025-04-13", lightingOnly, true)[rule.id])
     }
 
+    @Test fun secondNightToggleReusesFridayOffsetOrShabbosEndOnTheHolidayDate() {
+        for (useEnd in listOf(false, true)) {
+            val profile = Profile(selected = listOf("candle-lighting", "sea-level-sunset", "shabbos-end"),
+                options = CalculationOptions(candleLightingMinutes = 30.0, shabbosEndAmount = 55.0, secondNightUsesShabbosEnd = useEnd))
+            fun checkOffset(date: String, minutes: Long) {
+                val rows = values(date, profile)
+                val sunset = (rows.getValue("sea-level-sunset") as CalculationValue.Time).instant
+                assertEquals(CalculationValue.Time(sunset.plusSeconds(minutes * 60)), rows["candle-lighting"])
+            }
+            checkOffset("2024-10-03", if (useEnd) 55 else -30) // First day of Rosh Hashanah, Thursday
+            checkOffset("2024-10-04", -30) // Yom Tov into Shabbos
+            checkOffset("2025-04-12", 55) // Shabbos into Yom Tov
+            assertEquals(CalculationValue.NotApplicable, values("2024-10-03", profile)["shabbos-end"])
+        }
+    }
+
     @Test fun weekdayConditionAlsoAppliesToDependentFormulas() {
         val base = CustomZman(name = "Friday", kind = FormulaKind.FIXED_MINUTES, weekdays = setOf(5))
         val derived = CustomZman(name = "Later", kind = FormulaKind.FIXED_MINUTES, base = base.id, amount = 10.0)

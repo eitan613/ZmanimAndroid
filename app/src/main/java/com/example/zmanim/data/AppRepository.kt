@@ -148,7 +148,6 @@ class AppRepository(private val context: Context, private val offlinePlaces: Off
         fun mapped(id: String) = ids[id] ?: id
         saveProfile(profile.copy(id = newId(), name = "${profile.name} copy", selected = profile.selected.map(::mapped),
             custom = profile.custom.map { it.copy(id = mapped(it.id), base = mapped(it.base), dayStart = mapped(it.dayStart), dayEnd = mapped(it.dayEnd)) },
-            options = profile.options.copy(candleLightingNightfallId = profile.options.candleLightingNightfallId?.let(::mapped)),
             displayNames = profile.displayNames.mapKeys { mapped(it.key) },
             reminders = profile.reminders.map { it.copy(methodId = mapped(it.methodId), reminders = it.reminders.map { r -> r.copy(id = newId()) }) }))
     }

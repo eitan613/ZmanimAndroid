@@ -63,7 +63,7 @@ data class CalculationOptions(
     val shabbosEndAmount: Double? = null,
     val candleLightingMinutes: Double? = null,
     val ateretTorahMinutes: Double? = null,
-    val candleLightingNightfallId: String? = null,
+    val secondNightUsesShabbosEnd: Boolean = true,
 )
 
 @Serializable
@@ -234,7 +234,6 @@ fun Profile.methodDependencies(roots: Collection<String>): Set<String> {
     fun visit(id: String) {
         if (!result.add(id)) return
         custom.find { it.id == id }?.references()?.forEach(::visit)
-        if (MethodCatalog.byId[id]?.needsCandleOffset == true) options.candleLightingNightfallId?.let(::visit)
     }
     roots.forEach(::visit)
     return result
@@ -242,5 +241,4 @@ fun Profile.methodDependencies(roots: Collection<String>): Set<String> {
 
 fun Profile.usesAteretTorah(data: AppData): Boolean = methodDependencies(selected +
     reminders.filter { it.reminders.isNotEmpty() }.map { it.methodId } +
-    data.events.filter { it.profileId == id && it.timeKind == EventTimeKind.ZMAN }.mapNotNull { it.methodId } +
-    listOfNotNull(options.candleLightingNightfallId)).any { MethodCatalog.byId[it]?.needsAteretOffset == true }
+    data.events.filter { it.profileId == id && it.timeKind == EventTimeKind.ZMAN }.mapNotNull { it.methodId }).any { MethodCatalog.byId[it]?.needsAteretOffset == true }

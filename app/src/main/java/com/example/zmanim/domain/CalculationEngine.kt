@@ -50,6 +50,21 @@ class CalculationEngine {
         val jewishDay = JewishCalendar(query.date).apply { inIsrael = query.inIsrael }
         val memo = mutableMapOf<String, CalculationValue>()
         val visiting = mutableSetOf<String>()
+        val weekday = query.date.dayOfWeek
+        val useShabbosEndForCandles = jewishDay.hasCandleLighting() && jewishDay.isAssurBemelacha &&
+            weekday != DayOfWeek.FRIDAY && (weekday == DayOfWeek.SATURDAY || p.options.secondNightUsesShabbosEnd)
+        fun shabbosEndTime(): CalculationValue {
+            val amount = p.options.shabbosEndAmount ?: return CalculationValue.Unavailable("Enter your end-of-Shabbos time.")
+            val sunset = calendar.getSeaLevelSunset()
+            val instant = when (p.options.shabbosEndKind) {
+                FormulaKind.FIXED_MINUTES -> sunset?.plusMillis(checkedOffsetMillis(amount * 60000))
+                FormulaKind.SOLAR_ANGLE -> calendar.getSunsetOffsetByDegrees(90 + amount)
+                FormulaKind.TEMPORAL_HOURS -> calendar.getSeaLevelSunrise()?.let { sunrise ->
+                    sunset?.plusMillis(checkedOffsetMillis(Duration.between(sunrise, sunset).toMillis() * amount / 12))
+                }
+            }
+            return instant?.let { CalculationValue.Time(it) } ?: CalculationValue.Unavailable("The required solar event is unavailable.")
+        }
         fun evaluate(id: String): CalculationValue {
             memo[id]?.let { return it }
             if (!visiting.add(id)) return CalculationValue.Unavailable("This formula contains a dependency cycle.")
@@ -61,28 +76,13 @@ class CalculationEngine {
                         custom.excludeShabbosAndYomTov && jewishDay.isAssurBemelacha)) {
                     CalculationValue.NotApplicable
                 } else if (id == "shabbos-end") {
-                    val amount = p.options.shabbosEndAmount
-                    if (query.date.dayOfWeek != DayOfWeek.SATURDAY) CalculationValue.NotApplicable
-                    else if (amount == null) CalculationValue.Unavailable("Enter your end-of-Shabbos time.")
-                    else {
-                        val sunset = calendar.getSeaLevelSunset()
-                        val instant = when (p.options.shabbosEndKind) {
-                            FormulaKind.FIXED_MINUTES -> sunset?.plusMillis(checkedOffsetMillis(amount * 60000))
-                            FormulaKind.SOLAR_ANGLE -> calendar.getSunsetOffsetByDegrees(90 + amount)
-                            FormulaKind.TEMPORAL_HOURS -> calendar.getSeaLevelSunrise()?.let { sunrise ->
-                                sunset?.plusMillis(checkedOffsetMillis(Duration.between(sunrise, sunset).toMillis() * amount / 12))
-                            }
-                        }
-                        instant?.let { CalculationValue.Time(it) } ?: CalculationValue.Unavailable("The required solar event is unavailable.")
-                    }
+                    if (weekday == DayOfWeek.SATURDAY) shabbosEndTime() else CalculationValue.NotApplicable
                 } else if (method?.group == "chametz" && !(jewishDay.jewishMonth == JewishCalendar.NISSAN && jewishDay.jewishDayOfMonth == 14)) {
                     CalculationValue.NotApplicable
                 } else if (method?.needsCandleOffset == true && !jewishDay.hasCandleLighting()) {
                     CalculationValue.NotApplicable
-                } else if (method?.needsCandleOffset == true && query.date.dayOfWeek != DayOfWeek.FRIDAY && jewishDay.isAssurBemelacha) {
-                    if (query.date.dayOfWeek == DayOfWeek.SATURDAY) evaluate("shabbos-end")
-                    else p.options.candleLightingNightfallId?.let { evaluate(it) }
-                        ?: CalculationValue.Unavailable("Choose a nightfall method for holiday candle lighting in this profile.")
+                } else if (method?.needsCandleOffset == true && useShabbosEndForCandles) {
+                    shabbosEndTime()
                 } else if (elevationError != null && (method?.explicitElevation == true || p.options.useElevation && method?.usesElevation == true)) {
                     CalculationValue.Unavailable(elevationError)
                 } else if (method != null) {
@@ -134,26 +134,20 @@ class CalculationEngine {
             MethodCatalog.byId[id]?.let { return it.usesElevation }
             return p.custom.find { it.id == id }?.references()?.any { usesElevation(it, seen + id) } == true
         }
-        fun referenceDescription(id: String): String = p.custom.find { it.id == id }?.let { formulaText(it, p.custom) }
-            ?: MethodCatalog.byId[id]?.let { effectiveMethodDescription(it, p) } ?: "Missing calculation"
         return query.methodIds.distinct().map { id ->
             val custom = p.custom.find { it.id == id }
             val method = MethodCatalog.byId[id]
             val label = p.displayNames[id] ?: custom?.name ?: method?.let { effectiveMethodDescription(it, p) } ?: "Missing calculation"
-            val holidayNightfall = method?.needsCandleOffset == true && query.date.dayOfWeek != DayOfWeek.FRIDAY && jewishDay.isAssurBemelacha
-            val afterShabbos = holidayNightfall && query.date.dayOfWeek == DayOfWeek.SATURDAY
-            val effectiveId = if (afterShabbos) "shabbos-end" else if (holidayNightfall) p.options.candleLightingNightfallId ?: id else id
+            val effectiveId = if (method?.needsCandleOffset == true && useShabbosEndForCandles) "shabbos-end" else id
             val formula = when {
                 custom != null -> formulaText(custom, p.custom)
-                afterShabbos || id == "shabbos-end" -> p.options.shabbosEndAmount?.let { amount ->
+                effectiveId == "shabbos-end" -> p.options.shabbosEndAmount?.let { amount ->
                     when (p.options.shabbosEndKind) {
                         FormulaKind.FIXED_MINUTES -> "$amount minutes after sea-level sunset"
                         FormulaKind.SOLAR_ANGLE -> "Sun $amount° below the evening horizon"
                         FormulaKind.TEMPORAL_HOURS -> "$amount Gra temporal hours after sea-level sunset"
                     }
                 } ?: "Enter your end-of-Shabbos time."
-                holidayNightfall -> p.options.candleLightingNightfallId?.let { "Holiday candle lighting · ${referenceDescription(it)}" }
-                    ?: "Choose a nightfall method for holiday candle lighting in this profile."
                 method?.needsCandleOffset == true -> p.options.candleLightingMinutes?.let { "$it minutes before sea-level sunset" }
                     ?: "Choose a candle-lighting offset in this profile."
                 method?.needsAteretOffset == true -> "$label · Nightfall: ${p.options.ateretTorahMinutes?.let { "$it minutes after sunset" } ?: "choose an offset"}"
@@ -200,12 +194,7 @@ class CalculationEngine {
             }
             active.remove(id); visited.add(id)
         }
-        pNightfallValidation(profile)
         definitions.keys.forEach(::visit)
-        // A nightfall formula may not depend back on candle lighting.
-        fun dependsOnCandles(id: String, seen: Set<String> = emptySet()): Boolean =
-            id == "candle-lighting" || id !in seen && definitions[id]?.references()?.any { dependsOnCandles(it, seen + id) } == true
-        require(profile.options.candleLightingNightfallId?.let { !dependsOnCandles(it) } != false) { "Holiday nightfall cannot depend on candle lighting." }
         require(profile.selected.all { it in definitions || it in MethodCatalog.byId }) { "A selected calculation does not exist." }
         profile.options.shabbosEndAmount?.let { amount ->
             require(amount.isFinite() && when (profile.options.shabbosEndKind) {
@@ -250,11 +239,4 @@ internal fun checkedOffsetMillis(value: Double): Long {
         "The formula exceeds the supported time range."
     }
     return value.roundToLong()
-}
-
-private fun pNightfallValidation(profile: Profile) {
-    val id = profile.options.candleLightingNightfallId ?: return
-    require(MethodCatalog.byId[id]?.group == "nightfall" || profile.custom.any { it.id == id }) {
-        "Choose a nightfall method or custom time for holiday candle lighting."
-    }
 }
