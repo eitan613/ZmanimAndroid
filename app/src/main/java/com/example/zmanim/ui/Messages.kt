@@ -6,6 +6,8 @@ fun localizeMessage(message: String, hebrew: Boolean): String {
     val translated = mapOf(
         "Selection could not be saved. Open Choose zmanim to try again." to "לא ניתן לשמור את הבחירה. יש לפתוח את בחירת הזמנים ולנסות שוב.",
         "Enter a place name." to "יש להזין שם מקום.",
+        com.example.zmanim.domain.HEIGHT_REQUIRED to "זמן זה דורש את גובה המקום. יש להגדיר גובה למקום, לבחור שיטה לפי פני הים, או לכבות את השימוש בגובה.",
+        "Enter the height in meters, or look it up." to "יש להזין גובה במטרים או לאתר אותו.",
         "Latitude must be between −90 and 90." to "קו הרוחב חייב להיות בין 90− ל־90.",
         "Longitude must be between −180 and 180." to "קו האורך חייב להיות בין 180− ל־180.",
         "Enter a finite elevation." to "יש להזין גובה מספרי סופי.",

@@ -239,11 +239,12 @@ import kotlin.math.*
                                         if (count > 0) {
                                             if (settings.showEventBasics) {
                                                 val event = dayEvents.first()
-                                                val clock = event.start?.let { TimeFormatting.format(it, ZoneId.of(event.zoneId), settings.copy(showSeconds = false), DateFormat.is24HourFormat(LocalContext.current), locale) }
                                                 val openEvent = { model.select(day.date); onEvent(event) }
-                                                Text((if (event.allDay) "" else clock?.let { "\u2066$it\u2069 " }.orEmpty()) + event.title,
+                                                // Month cells are too narrow for a clock plus title; mixed-direction text clipped to fragments like "00 \u2026".
+                                                Text(event.title.ifBlank { tr("(No title)", "(\u05dc\u05dc\u05d0 \u05db\u05d5\u05ea\u05e8\u05ea)") },
                                                     modifier = Modifier.fillMaxWidth().combinedClickable(onClick = openEvent, onDoubleClick = openEvent),
-                                                    textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = onCell)
+                                                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content), color = onCell)
                                                 if (count > 1) Text(tr("+${count - 1} more", "+${count - 1} נוספים"), maxLines = 1, style = MaterialTheme.typography.labelSmall, color = onCell)
                                             } else Text("• $count", style = MaterialTheme.typography.labelSmall, color = onCell)
                                         }

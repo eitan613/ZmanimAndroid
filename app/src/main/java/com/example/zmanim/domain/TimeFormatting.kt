@@ -36,9 +36,12 @@ object TimeFormatting {
         if (o.allDay) return "$date · ${if (he) "כל היום" else "All day"}"
         val zone = ZoneId.of(o.zoneId)
         val start = o.start ?: return if (he) "החישוב אינו זמין" else "Calculation unavailable"
-        val end = o.end ?: return "$date · ${format(start, zone, settings, system24Hour, locale)}"
-        fun label(i: Instant) = (if (i.atZone(zone).toLocalDate() != o.date) i.atZone(zone).format(DateTimeFormatter.ofPattern("d MMM · ", locale)) else "") + format(i, zone, settings, system24Hour, locale)
-        return "$date · \u2066${label(start)} – ${label(end)}\u2069 · ${zone.id.replace('_', ' ')}"
+        // Lead with the civil date the event actually starts on (e.g. the previous evening for Hebrew dates).
+        val startDate = start.atZone(zone).toLocalDate()
+        val startLabel = startDate.format(DateTimeFormatter.ofPattern("EEE, d MMM uuuu", locale))
+        val end = o.end ?: return "$startLabel · ${format(start, zone, settings, system24Hour, locale)}"
+        fun label(i: Instant) = (if (i.atZone(zone).toLocalDate() != startDate) i.atZone(zone).format(DateTimeFormatter.ofPattern("d MMM · ", locale)) else "") + format(i, zone, settings, system24Hour, locale)
+        return "$startLabel · \u2066${label(start)} – ${label(end)}\u2069 · ${zone.id.replace('_', ' ')}"
     }
     fun duration(duration: Duration): String = "%d:%02d".format(duration.toMinutes(), duration.seconds % 60)
     fun countdown(now: Instant, target: Instant): String {

@@ -64,7 +64,7 @@ import kotlinx.coroutines.withContext
         }
     }
     OutlinedButton(onClick = { onChange(initial + ReminderRule(minutesBefore = 10)) }) { Text(tr("Add reminder", "הוספת תזכורת")) }
-    if (initial.isEmpty()) Text(tr("No reminders. Add one to get notified.", "אין תזכורות. הוסיפו תזכורת לקבלת התראה."), style = MaterialTheme.typography.bodySmall)
+    if (initial.isEmpty()) Notice(tr("No reminders: you won’t be notified, even at the time itself. Tap Add reminder and choose “At the time” or “Before”.", "אין תזכורות: לא תתקבל התראה, גם לא בזמן עצמו. יש להקיש על הוספת תזכורת ולבחור „בזמן המדויק” או „לפני”."))
 }
 
 @Composable fun EventAlarmAccess(model: AppViewModel) {

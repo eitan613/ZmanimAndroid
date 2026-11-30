@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
                             model.select(date); editing = event
                             occurrenceSnapshot = if (event.recurrence.frequency == Frequency.NONE) null
                                 else OccurrenceSnapshot.from(occurrence)
-                            dialog = "event"
+                            dialog = "event-view"
                         }
                     }
                 } else if (providerId != null && instanceStart != null) {
@@ -177,8 +177,8 @@ class MainActivity : ComponentActivity() {
                             val openEvent: (Occurrence) -> Unit = { occurrence ->
                                 occurrenceSnapshot = OccurrenceSnapshot.from(occurrence)
                                 nativeId = null; nativeCalendar = null
-                                if (occurrence.providerId != null) dialog = "provider-event"
-                                else { editing = s.data.events.find { it.id == occurrence.eventId }; dialog = "event" }
+                                if (occurrence.providerId == null) editing = s.data.events.find { it.id == occurrence.eventId }
+                                dialog = "event-view"
                             }
                             NavHost(nav, startDestination = "calendar") {
                                 composable("calendar") { CalendarScreen(s, model, onNewEvent = { start -> editing = Event(title = "", anchorDate = start.date.toString(), localTime = (start.time ?: java.time.LocalTime.of(9, 0)).toString(), zoneId = s.data.place()?.zoneId ?: java.time.ZoneId.systemDefault().id,
@@ -201,12 +201,26 @@ class MainActivity : ComponentActivity() {
                                         TextButton(onClick = { dialog = "locations" }) {
                                             Text(s.data.place()?.name ?: tr("Choose location", "בחירת מקום"))
                                         }
+                                        s.data.place()?.let { place ->
+                                            Text(if (place.needsHeight()) tr("Location height: not set (needed for zmanim “by height”)", "גובה המקום: לא הוגדר (נדרש לזמנים „לפי גובה”)")
+                                                else tr("Location height: ${place.elevation?.toInt()} m", "גובה המקום: ${place.elevation?.toInt()} מ׳"), style = MaterialTheme.typography.bodySmall)
+                                            TextButton(onClick = { dialog = "height" }) {
+                                                Text(if (place.needsHeight()) tr("Set location height (recommended)", "הגדרת גובה המקום (מומלץ)") else tr("Change height", "שינוי גובה"))
+                                            }
+                                        }
                                     }
                                 }, confirmButton = { Button(enabled = israel != null, onClick = {
                                     israel?.let { model.act { model.repository.completeSetup(it) } }
                                 }) { Text(tr("Continue", "המשך")) } })
                             }
                             when (dialog) {
+                                "event-view" -> {
+                                    // Non-recurring events launched from a notification carry no snapshot; rebuild it for the view.
+                                    val viewed = selectedOccurrence ?: editing?.let { e -> runCatching { OccurrenceEngine().occurrence(e, java.time.LocalDate.parse(e.anchorDate), s.data) }.getOrNull() }
+                                    if (viewed == null) LaunchedEffect(Unit) { dialog = null }
+                                    else EventDetailsDialog(s, viewed, if (viewed.providerId == null) s.data.events.find { it.id == viewed.eventId } ?: editing else null,
+                                        onEdit = { dialog = if (viewed.providerId != null) "provider-event" else "event" }, onDismiss = { dialog = null })
+                                }
                                 "event" -> EventEditor(s, model, editing, selectedOccurrence, nativeId, nativeCalendar, { dialog = null })
                                 "provider-event" -> selectedOccurrence?.let { o -> ProviderEventEditor(s, model, o) { dialog = null } }
                                 "help" -> HelpDialog { dialog = null }
@@ -215,6 +229,7 @@ class MainActivity : ComponentActivity() {
                                 "profiles" -> ProfilesDialog(s, model) { dialog = null }
                                 "methods" -> s.data.profile()?.let { MethodPicker(it, s, model, onCustom = { dialog = "custom" }, onConfigure = { dialog = "active-profile" }) { dialog = null } }
                                 "custom" -> s.data.profile()?.let { CustomZmanDialog(it, s, model) { dialog = null } }
+                                "height" -> s.data.place()?.let { PlaceHeightDialog(it, model) { dialog = null } } ?: LaunchedEffect(Unit) { dialog = null }
                                 "locations" -> LocationsDialog(s, model, permission) { dialog = null }
                                 "go-to" -> GoToDialog(s.date, { model.select(it); dialog = null }, { dialog = null }, settings.primaryCalendar)
                                 "backup" -> BackupDialog(s, model) { dialog = null }

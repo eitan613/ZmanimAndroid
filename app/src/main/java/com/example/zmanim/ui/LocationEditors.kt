@@ -201,3 +201,46 @@ private fun zoneName(id: String): String = id.replace('_', ' ').replace("/", " �
         else -> tr("App location", "מיקום האפליקציה") + (data.place()?.name?.let { " · $it" } ?: "")
     } }, onChange)
 }
+
+/** Focused height step: some zmanim (elevation-adjusted sunrise/sunset and anything built on them) need it. */
+@Composable fun PlaceHeightDialog(place: Place, model: AppViewModel, onDismiss: () -> Unit) {
+    var elevation by rememberSaveable(place.id) { mutableStateOf(place.elevation?.toString().orEmpty()) }
+    var terrain by remember { mutableStateOf<com.example.zmanim.platform.ElevationLookup.Result?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val hebrew = LocalHebrew.current
+    EditorDialog(tr("Location height", "גובה המקום"), elevation != place.elevation?.toString().orEmpty(), onDismiss, {
+        val meters = elevation.trim().toDoubleOrNull() ?: error("Enter the height in meters, or look it up.")
+        val looked = terrain?.takeIf { it.meters == meters }
+        val updated = place.copy(elevation = meters,
+            elevationSource = if (looked != null) "Open Topo Data · SRTM · EGM96 mean sea level · meters" else "Entered by user · meters above mean sea level",
+            elevationLatitude = place.latitude, elevationLongitude = place.longitude,
+            elevationDataset = looked?.dataset, elevationObtainedAt = looked?.obtainedAt ?: System.currentTimeMillis())
+        updated.validate()
+        if (updated.id == AppRepository.DEVICE_ID) model.repository.update { it.copy(devicePlace = updated) } else model.repository.savePlace(updated)
+    }) {
+        Text(place.name, style = MaterialTheme.typography.titleMedium)
+        Text(tr("Some zmanim (for example sunrise or sunset “by height”) need how high this place is above sea level.",
+            "חלק מהזמנים (למשל זריחה או שקיעה „לפי גובה”) דורשים את גובה המקום מעל פני הים."))
+        Button(enabled = !checking, modifier = Modifier.fillMaxWidth(), onClick = { scope.launch {
+            checking = true; status = null
+            try {
+                val result = model.app.elevation.lookup(place.latitude, place.longitude)
+                terrain = result; elevation = result.meters.toString()
+                status = if (hebrew) "נמצא גובה ${result.meters.toInt()} מ׳. יש להקיש על שמירה." else "Found ${result.meters.toInt()} m. Tap Save to use it."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { status = e.message ?: "Elevation lookup failed. Enter the height manually." }
+            finally { checking = false }
+        } }) { Text(if (checking) tr("Looking up…", "מאתר…") else tr("Look up height automatically", "איתור גובה אוטומטי")) }
+        if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+        status?.let { Text(localizeMessage(it, LocalHebrew.current)) }
+        Field(tr("Or enter height in meters", "או הזנת גובה במטרים"), elevation, { elevation = it; terrain = null }, numeric = true)
+        Text(tr("Automatic lookup sends this place’s coordinates to Open Topo Data once; the result is saved on your device.",
+            "האיתור האוטומטי שולח את הקואורדינטות של המקום ל־Open Topo Data פעם אחת; התוצאה נשמרת במכשיר."), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** True when the place lacks a usable height for elevation-adjusted methods. */
+fun Place.needsHeight(): Boolean = elevation == null ||
+    (elevationLatitude != null && (elevationLatitude != latitude || elevationLongitude != longitude))

@@ -29,12 +29,15 @@ val zmanGroups = listOf(
 
 data class CalculationQuery(val date: LocalDate, val place: Place, val profile: Profile, val methodIds: List<String> = profile.selected, val inIsrael: Boolean = false)
 
+/** Shown when a selected zman needs the place's height; the UI offers a direct fix. */
+const val HEIGHT_REQUIRED = "This method requires location height. Edit the location, choose a sea-level method, or disable elevation for other supported zmanim."
+
 class CalculationEngine {
     fun calculate(query: CalculationQuery): List<CalculatedZman> {
         val p = query.profile
         val place = query.place
         val elevationError = when {
-            place.elevation == null || (place.elevationLatitude != null && (place.elevationLatitude != place.latitude || place.elevationLongitude != place.longitude)) -> "This method requires location height. Edit the location, choose a sea-level method, or disable elevation for other supported zmanim."
+            place.elevation == null || (place.elevationLatitude != null && (place.elevationLatitude != place.latitude || place.elevationLongitude != place.longitude)) -> HEIGHT_REQUIRED
             place.elevation < 0 -> "The calculation library does not support below-sea-level adjustment. Choose a sea-level method or disable elevation for other supported zmanim."
             else -> null
         }

@@ -41,6 +41,7 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
     val state = rememberLazyListState()
     var reminderMethod by rememberSaveable { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<CalculatedZman?>(null) }
+    var heightDialog by rememberSaveable { mutableStateOf(false) }
     var jump by rememberSaveable { mutableIntStateOf(1) }
     var handledJump by remember { mutableIntStateOf(0) }
     var positionedDate by rememberSaveable { mutableStateOf<String?>(null) }
@@ -81,6 +82,10 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
         if (place == null) Notice(tr("Choose a location to calculate zmanim.", "יש לבחור מקום לחישוב זמנים."), action = {
             TextButton(onClick = onLocations) { Text(tr("Choose location", "בחירת מקום")) }
         })
+        val heightMissing = place != null && s.timeline.any { day -> day.values.any { (it.value as? CalculationValue.Unavailable)?.reason?.contains(HEIGHT_REQUIRED) == true } }
+        if (heightMissing) Notice(tr("Some of your zmanim need this location’s height above sea level.", "חלק מהזמנים שלך דורשים את גובה המקום מעל פני הים."), action = {
+            Button(onClick = { heightDialog = true }) { Text(tr("Set location height", "הגדרת גובה המקום")) }
+        })
         if (place?.isStale(now) == true) Notice(tr("Your device location is over 24 hours old. Refresh it in Location.", "מיקום המכשיר ישן מ־24 שעות. יש לרענן אותו במקומות."))
         if (profile == null || profile.selected.isEmpty()) Notice(tr("Choose which zmanim you want to show. No calculation methods are selected for you.", "יש לבחור אילו זמנים להציג. לא נבחרו שיטות חישוב מראש."), action = {
             TextButton(onClick = onMethods) { Text(tr("Choose zmanim", "בחירת זמנים")) }
@@ -110,7 +115,12 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
                                     color = if (time != null && time < now) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                 if (settings.showCountdown && time != null && time >= now) Text(TimeFormatting.countdown(now, time), style = MaterialTheme.typography.labelMedium)
                                 if (time != null && time < now) Text(tr("Passed", "עבר"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (z.value is CalculationValue.Unavailable) Text(localizeMessage(z.value.reason, LocalHebrew.current), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                if (z.value is CalculationValue.Unavailable) {
+                                    if (z.value.reason.contains(HEIGHT_REQUIRED)) {
+                                        Text(tr("Needs the location’s height.", "דרוש גובה המקום."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                        TextButton(onClick = { heightDialog = true }, contentPadding = PaddingValues(0.dp)) { Text(tr("Set location height", "הגדרת גובה המקום")) }
+                                    } else Text(localizeMessage(z.value.reason, LocalHebrew.current), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                             if (MethodCatalog.byId[z.id]?.isDuration != true) IconButton(onClick = { reminderMethod = z.id }) { Icon(Icons.Default.Notifications, tr("Reminders", "תזכורות")) }
                             if (time != null) Text("\u2066${TimeFormatting.format(time, zone, settings, DateFormat.is24HourFormat(context), locale)}\u2069", style = MaterialTheme.typography.titleMedium)
@@ -122,6 +132,7 @@ internal fun timelineRows(days: List<DayZmanim>, zone: ZoneId): List<TimelineRow
         }
     }
     reminderMethod?.let { id -> ProfileRemindersDialog(s, model, id) { reminderMethod = null } }
+    if (heightDialog && place != null) PlaceHeightDialog(place, model) { heightDialog = false }
     detail?.let { z -> ZmanDetails(z, profile, settings, { detail = null }, onProfileSettings, onLocations) }
 }
 

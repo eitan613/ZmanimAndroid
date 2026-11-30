@@ -137,7 +137,7 @@ internal fun AppData.widgetPlace(config: WidgetConfig): Place? =
             Row(GlanceModifier.fillMaxWidth().clickable(actionStartActivity(if (kind == WidgetKind.ZMANIM) openZmanim else openCalendar)), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (kind == WidgetKind.ZMANIM) text("Zmanim", "זמנים") else text("Upcoming events", "אירועים קרובים"), modifier = GlanceModifier.defaultWeight(),
                     style = TextStyle(color = ColorProvider(accent), fontWeight = FontWeight.Bold, fontSize = if (size.width >= 240.dp) 18.sp else 15.sp), maxLines = 1)
-                Text(today.format(DateTimeFormatter.ofPattern("d MMM", locale)), style = TextStyle(color = ColorProvider(muted), fontSize = 11.sp), maxLines = 1)
+                Text(today.format(DateTimeFormatter.ofPattern("d MMM", locale)), style = TextStyle(color = ColorProvider(muted), fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 1)
             }
             Spacer(GlanceModifier.height(6.dp))
             if (rows.isEmpty()) Column(GlanceModifier.fillMaxWidth().defaultWeight().clickable(actionStartActivity(if (kind == WidgetKind.ZMANIM) openZmanim else openCalendar)), verticalAlignment = Alignment.CenterVertically) {

@@ -1,6 +1,7 @@
 package com.example.zmanim.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -90,7 +91,7 @@ import kotlinx.coroutines.*
         OutlinedButton(onClick = { goTo = true }, modifier = Modifier.fillMaxWidth()) {
             Column { Text(runCatching { LocalDate.parse(draft.anchorDate).format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM uuuu", locale)) }.getOrDefault(draft.anchorDate)); Text(runCatching { CalendarEngine().dateLabel(LocalDate.parse(draft.anchorDate), LocalHebrew.current) }.getOrDefault("")) }
         }
-        Choice(tr("Time", "זמן"), draft.timeKind, EventTimeKind.entries, { enumName(it) }, { draft = draft.copy(timeKind = it) })
+        Choice(tr("Event time (when the event happens, not a reminder)", "שעת האירוע (מתי האירוע מתקיים, לא תזכורת)"), draft.timeKind, EventTimeKind.entries, { enumName(it) }, { draft = draft.copy(timeKind = it) })
         if (draft.timeKind == EventTimeKind.ALL_DAY && draft.calendar == CalendarSystem.HEBREW) {
             if (s.data.settings.hebrewDayBoundary == null) Choice(tr("App-wide Hebrew all-day boundary", "גבול יום עברי לכל האפליקציה"), s.data.settings.hebrewDayBoundary, listOf(null) + HebrewDayBoundary.entries,
                 { enumName(it) }, { value -> model.settings { it.copy(hebrewDayBoundary = value) } })
@@ -102,7 +103,12 @@ import kotlinx.coroutines.*
                 val local = runCatching { LocalTime.parse(draft.localTime) }.getOrDefault(LocalTime.of(9, 0))
                 Text(local.format(java.time.format.DateTimeFormatter.ofPattern(if (s.data.settings.use24Hour ?: DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a", LocalProductLocale.current)))
             }
-            if (draft.calendar == CalendarSystem.HEBREW) Toggle(tr("Place this time on the previous civil evening", "זמן זה חל בערב הלועזי הקודם"), draft.previousEvening, { draft = draft.copy(previousEvening = it) })
+            if (draft.calendar == CalendarSystem.HEBREW) {
+                val eveningOf = runCatching { LocalDate.parse(draft.anchorDate).minusDays(1).format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM", locale)) }.getOrDefault("")
+                Toggle(tr("Event starts the evening before", "האירוע מתחיל בערב הקודם"), draft.previousEvening, { draft = draft.copy(previousEvening = it) },
+                    tr("Moves the event itself to $eveningOf (the Hebrew day begins at night). This is not a reminder — add reminders below.",
+                        "מעביר את האירוע עצמו ל־$eveningOf (היום העברי מתחיל בלילה). זו אינה תזכורת — יש להוסיף תזכורות למטה."))
+            }
         }
         if (draft.timeKind == EventTimeKind.ZMAN) {
             Text(tr("Calculation profile: ", "פרופיל חישוב: ") + (s.data.profile(draft.profileId)?.name ?: tr("Choose under Advanced", "בחירה באפשרויות מתקדמות")))
@@ -128,7 +134,17 @@ import kotlinx.coroutines.*
                 Choice(tr("Recurrence calendar", "לוח לחזרה"), draft.repeatCalendar, CalendarSystem.entries, { enumName(it) },
                     { draft = draft.copy(repeatCalendar = it, recurrence = draft.recurrence.copy(missingDay = null, ordinaryAdar = null, leapAdar = null)) })
                 var interval by rememberSaveable { mutableStateOf(initial.recurrence.interval.toString()) }
-                Field(tr("Every … periods", "כל … תקופות"), interval, { interval = it; draft = draft.copy(recurrence = draft.recurrence.copy(interval = it.toIntOrNull() ?: 0)) }, numeric = true)
+                val unitEn = when (draft.recurrence.frequency) { Frequency.DAILY -> "days"; Frequency.WEEKLY -> "weeks"; Frequency.MONTHLY -> "months"; else -> "years" }
+                val unitHe = when (draft.recurrence.frequency) { Frequency.DAILY -> "ימים"; Frequency.WEEKLY -> "שבועות"; Frequency.MONTHLY -> "חודשים"; else -> "שנים" }
+                val singleEn = unitEn.dropLast(1)
+                val singleHe = when (draft.recurrence.frequency) { Frequency.DAILY -> "יום"; Frequency.WEEKLY -> "שבוע"; Frequency.MONTHLY -> "חודש"; else -> "שנה" }
+                val every = interval.toIntOrNull()
+                Field(tr("Repeat every how many $unitEn", "חזרה כל כמה $unitHe"), interval, { interval = it; draft = draft.copy(recurrence = draft.recurrence.copy(interval = it.toIntOrNull() ?: 0)) }, numeric = true,
+                    hint = when {
+                        every == 1 -> tr("1 = every $singleEn. Enter 2 for every other $singleEn.", "1 = כל $singleHe. יש להזין 2 לחזרה פעם ב־2 $unitHe.")
+                        every != null && every > 1 -> tr("Repeats once every $every $unitEn.", "חוזר פעם ב־$every $unitHe.")
+                        else -> tr("Enter 1 to repeat every $singleEn.", "יש להזין 1 לחזרה כל $singleHe.")
+                    })
                 if (draft.recurrence.frequency in setOf(Frequency.DAILY, Frequency.WEEKLY)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         (1..7).forEach { day -> FilterChip(selected = day in draft.recurrence.weekdays,
@@ -294,4 +310,60 @@ import kotlinx.coroutines.*
     if (datePicker) GoToDialog(LocalDate.parse(draft.anchorDate), { draft = draft.copy(anchorDate = it.toString()); datePicker = false }, { datePicker = false }, CalendarSystem.GREGORIAN)
     if (timePicker) TimeSelectionDialog(LocalTime.parse(draft.localTime), s.data.settings.use24Hour ?: DateFormat.is24HourFormat(context),
         { draft = draft.copy(localTime = it.toString()); timePicker = false }, { timePicker = false })
+}
+
+/** Read-only summary shown when an event is tapped; editing is one tap further. */
+@Composable fun EventDetailsDialog(s: ScreenData, occurrence: Occurrence, event: Event?, onEdit: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val locale = LocalProductLocale.current
+    val hebrew = LocalHebrew.current
+    val settings = s.data.settings
+    val zone = runCatching { ZoneId.of(occurrence.zoneId) }.getOrDefault(ZoneId.systemDefault())
+    val is24 = settings.use24Hour ?: DateFormat.is24HourFormat(context)
+    val civil = occurrence.start?.atZone(zone)?.toLocalDate() ?: occurrence.date
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(occurrence.title.ifBlank { tr("(No title)", "(ללא כותרת)") }, style = MaterialTheme.typography.titleLarge.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content)) },
+        text = { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(civil.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMM uuuu", locale)), style = MaterialTheme.typography.titleMedium)
+            Text(CalendarEngine().dateLabel(occurrence.date, LocalLabelHebrew.current))
+            Text(when {
+                occurrence.unavailableReason != null -> tr("Unavailable: ", "לא זמין: ") + localizeMessage(occurrence.unavailableReason, hebrew)
+                occurrence.allDay -> tr("All day", "כל היום")
+                occurrence.start != null -> "⁦" + TimeFormatting.format(occurrence.start, zone, settings.copy(showSeconds = false), is24, locale) +
+                    (occurrence.end?.let { " – " + TimeFormatting.format(it, zone, settings.copy(showSeconds = false), is24, locale) } ?: "") + "⁩"
+                else -> tr("Unavailable", "לא זמין")
+            }, style = MaterialTheme.typography.bodyLarge)
+            if (event != null) {
+                if (event.recurrence.frequency != Frequency.NONE) Text(tr("Repeats: ", "חזרה: ") + enumName(event.recurrence.frequency) +
+                    (if (event.recurrence.interval > 1) tr(" · every ${event.recurrence.interval}", " · כל ${event.recurrence.interval}") else "") +
+                    " · " + enumName(event.repeatCalendar))
+                if (event.venue.isNotBlank()) Text(tr("Location: ", "מקום: ") + event.venue)
+                val active = event.reminders.filter { it.enabled }
+                when {
+                    event.reminders.isEmpty() -> Notice(tr("No reminders. You will not be notified for this event, even at its start time.", "אין תזכורות. לא תתקבל התראה על אירוע זה, גם לא בזמן תחילתו."))
+                    !event.remindersEnabled || active.isEmpty() -> Notice(tr("Reminders are paused for this event.", "התזכורות של אירוע זה מושהות."))
+                    else -> Column {
+                        Text(tr("Reminders", "תזכורות"), style = MaterialTheme.typography.labelLarge)
+                        active.forEach { r -> Text("• " + reminderSummary(r)) }
+                    }
+                }
+                if (event.description.isNotBlank()) Text(event.description, style = MaterialTheme.typography.bodyMedium)
+            } else if (occurrence.description.isNotBlank()) Text(occurrence.description, style = MaterialTheme.typography.bodyMedium)
+        } },
+        confirmButton = { TextButton(onClick = onEdit) { Text(tr("Edit", "עריכה")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Close", "סגירה")) } })
+}
+
+@Composable private fun reminderSummary(r: ReminderRule): String {
+    val whenText = if (r.minutesBefore <= 0) tr("At the start time", "בזמן תחילת האירוע") else {
+        val unit = ReminderUnit.forMinutes(r.minutesBefore)
+        val amount = r.minutesBefore / unit.minutes
+        when (unit) {
+            ReminderUnit.MINUTES -> tr("$amount min before", "$amount דקות לפני")
+            ReminderUnit.HOURS -> tr("$amount h before", "$amount שעות לפני")
+            ReminderUnit.DAYS -> tr("$amount days before", "$amount ימים לפני")
+            ReminderUnit.WEEKS -> tr("$amount weeks before", "$amount שבועות לפני")
+        }
+    }
+    return whenText + " · " + if (r.mode == ReminderMode.ALARM) tr("Alarm", "שעון מעורר") else tr("Notification", "התראה")
 }
